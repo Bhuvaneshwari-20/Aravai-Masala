@@ -213,7 +213,7 @@ function MaterialCard({ card, label, machines, canAct, fetchedAt, draft, setDraf
 
       {card.is_group && (
         <View style={s.groupBox}>
-          <Text style={s.groupHead}>ROASTING PAIR - ONE MACHINE</Text>
+          <Text style={s.groupHead}>{`${label.toUpperCase()} PAIR - ONE MACHINE`}</Text>
           {card.members.map((m) => (
             <View key={m.material_id} style={s.groupRow}>
               <MCI name="link-variant" size={16} color={COLORS.primary} />
@@ -488,13 +488,13 @@ function CombineModal({ card, cards, machines, onDismiss, onDone }) {
 }
 
 /* ------------------------------ stop a combined roast: O/P weight of every material ------------------------------ */
-function GroupStopModal({ card, members, onDismiss, onDone }) {
+function GroupStopModal({ type = 'ROASTING', card, members, canAddMesh, toast, onDismiss, onDone }) {
   const [outs, setOuts] = useState({});
   const [f, setF] = useState({});
   const [errors, setErrors] = useState({});
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
-  useEffect(() => { if (card) { setOuts({}); setF({ remarks: '', temp_before: '', std_temp: '', temp_after: '' }); setErrors({}); setErr(''); setSaving(false); } }, [card]);
+  useEffect(() => { if (card) { setOuts({}); setF({ remarks: '', temp_before: '', std_temp: '', temp_after: '', mesh_id: null, sieved: 'NO' }); setErrors({}); setErr(''); setSaving(false); } }, [card]);
   if (!card) return null;
   const set = (k) => (v) => setF((p) => ({ ...p, [k]: v }));
 
@@ -509,7 +509,9 @@ function GroupStopModal({ card, members, onDismiss, onDone }) {
     if (Object.keys(e).length) return;
     setSaving(true); setErr('');
     try {
-      const r = await api.post('/roasting/stop-group', {
+      if (type === 'GRINDING' && !f.mesh_id) { setErrors({ mesh: 'Select the mesh size' }); setSaving(false); return; }
+      const r = await api.post(`/${type.toLowerCase()}/stop-group`, {
+        process_type: type, mesh_id: type === 'GRINDING' ? f.mesh_id : undefined, sieved: type === 'GRINDING' ? f.sieved : undefined,
         group_id: card.session.group_id, outputs: members.map((m) => ({ session_id: m.session.id, output_weight: outs[m.session.id] })),
         remarks: f.remarks || undefined, temp_before: f.temp_before, std_temp: f.std_temp, temp_after: f.temp_after,
       });
@@ -520,12 +522,19 @@ function GroupStopModal({ card, members, onDismiss, onDone }) {
 
   return (
     <ModalShell visible={!!card} onDismiss={onDismiss} busy={saving} icon="stop-circle-outline" maxWidth={560}
-      title="Stop Combined Roasting" subtitle={members.map((m) => m.material_name).join(' + ')}
+      title={`Stop Combined ${type === 'GRINDING' ? 'Grinding' : 'Roasting'}`} subtitle={members.map((m) => m.material_name).join(' + ')}
       footer={<ModalFooter onCancel={onDismiss} onSave={save} saving={saving} label="Stop & Save" />}>
       <View>
         <View style={s.stopInfo}>
-          <Text style={s.stopInfoText}>These materials were roasted together on one machine. Enter the O/P weight of each material. The end time is taken automatically when you press Stop & Save.</Text>
+          <Text style={s.stopInfoText}>These materials were processed together on one machine. Enter the O/P weight of each material. The end time is taken automatically when you press Stop & Save.</Text>
         </View>
+        {type === 'GRINDING' && (
+          <FormRow>
+            <MeshSelectField value={f.mesh_id} onChange={(id) => set('mesh_id')(id)} error={errors.mesh}
+              canAdd={canAddMesh} onAdded={(m) => toast && toast(`Mesh ${m.mesh_size} mm added`)} />
+            <SelectField label="Sieved" value={f.sieved} options={YESNO} onChange={set('sieved')} />
+          </FormRow>
+        )}
         {members.map((m) => {
           const ip = Number(m.quantity); const op = Number(outs[m.session.id]);
           const loss = ip > 0 && op > 0 && op <= ip ? Math.round(((ip - op) / ip) * 10000) / 100 : null;
@@ -540,11 +549,13 @@ function GroupStopModal({ card, members, onDismiss, onDone }) {
             </View>
           );
         })}
-        <FormRow>
-          <FormField label="Temp before (°C)" numeric value={f.temp_before || ''} onChangeText={set('temp_before')} />
-          <FormField label="STD temp (°C)" numeric value={f.std_temp || ''} onChangeText={set('std_temp')} />
-          <FormField label="Temp after (°C)" numeric value={f.temp_after || ''} onChangeText={set('temp_after')} />
-        </FormRow>
+        {type !== 'GRINDING' && (
+          <FormRow>
+            <FormField label="Temp before (°C)" numeric value={f.temp_before || ''} onChangeText={set('temp_before')} />
+            <FormField label="STD temp (°C)" numeric value={f.std_temp || ''} onChangeText={set('std_temp')} />
+            <FormField label="Temp after (°C)" numeric value={f.temp_after || ''} onChangeText={set('temp_after')} />
+          </FormRow>
+        )}
         <FormField label="Remarks" multiline value={f.remarks || ''} onChangeText={set('remarks')} maxLength={255} />
         <ErrorBox text={err} />
       </View>
@@ -653,7 +664,7 @@ export default function ProcessBoard({ type, path, module: mod, title, icon }) {
     setOverrideFor(null);
     setBusyKey(c.key);
     try {
-      await api.post(c.is_group ? '/roasting/start-group' : `/${path}/start`, { batch_id: c.batch_id, material_id: c.material_id, machine_id: d.machine_id,
+      await api.post(c.is_group ? `/${path}/start-group` : `/${path}/start`, { batch_id: c.batch_id, material_id: c.material_id, machine_id: d.machine_id,
         manual_minutes: d.manual !== '' ? Number(d.manual) : undefined, duration_reason: changed ? d.reason.trim() : undefined });
       setDrafts((p) => ({ ...p, [c.key]: undefined }));
       toast(`${c.material_name} started`);
@@ -766,6 +777,13 @@ export default function ProcessBoard({ type, path, module: mod, title, icon }) {
           onDone={async (r) => { setCombineCard(null); toast(`${r.sessions} materials started together: ${r.materials.join(', ')}`); await load(true); }} />
       )}
 
+      {type === 'GRINDING' && (
+        <GroupStopModal type={type} canAddMesh={can('grinding', 'create') || can('mesh', 'create')} toast={toast}
+          card={stopCard && stopCard.session && stopCard.session.group_id ? stopCard : null}
+          members={stopCard && stopCard.is_group ? stopCard.members : []}
+          onDismiss={() => setStopCard(null)} onDone={onStopped} />
+      )}
+ 
       {/* manual duration differs from the configured one: show configured / manual / difference / reason and ask first */}
       <ConfirmDialog visible={!!overrideFor} busy={!!busyKey} title="Change duration?"
         message={overrideFor ? overrideMessage(overrideFor.planned_seconds, draftOf(overrideFor).manual, draftOf(overrideFor).reason) : ''}

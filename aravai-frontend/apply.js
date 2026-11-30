@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Applies patches.txt and copies the new files. ALL-OR-NOTHING: every "find" text must occur exactly once in its file,
-// otherwise nothing is written. Originals are saved next to the file as <name>.bak-roastpair.
+// Applies patches.txt (step 2: Grinding pairs) and copies the new files. ALL-OR-NOTHING: every "find" text must occur exactly once in its file,
+// otherwise nothing is written. Originals are saved next to the file as <name>.bak-step2.
 //
 //   node apply.js <backend-folder> <frontend-folder> [--dry]       (--dry = check only, write nothing)
 //   node apply.js <backend-folder> <frontend-folder> --new-only    (copy the new files only)
@@ -12,7 +12,7 @@ if (!backendRoot || !frontendRoot) { console.error('Usage: node apply.js <backen
 const dry = flags.includes('--dry');
 const newOnly = flags.includes('--new-only');
 const root = (r) => (r === 'backend' ? backendRoot : frontendRoot);
-const BAK = '.bak-roastpair';
+const BAK = '.bak-step2';
 
 function parse(text) {
   const edits = []; let cur = null; let mode = null;

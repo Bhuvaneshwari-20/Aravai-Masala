@@ -137,3 +137,14 @@ test('queue: a saved pair becomes ONE card; unpaired and legacy cards stay separ
   const split = rp.mergePairCards([card(1, 'A', 2, { status: 'RUNNING' }), card(2, 'B', 1)]);   // inconsistent data is never hidden
   assert.strictEqual(split.length, 2);
 });
+
+test('queue: Grinding cards of a saved pair are merged too (and never mixed with Roasting cards)', () => {
+  const card = (id, name, pair, type, o = {}) => ({ key: `9:${id}:${type}`, batch_id: 9, process_type: type, material_id: id, material_name: name, quantity: 5, status: 'PENDING', planned_seconds: 60 * id, pair_material_id: pair, session: null, ...o });
+  const out = rp.mergePairCards([card(1, 'A', 2, 'GRINDING'), card(2, 'B', 1, 'GRINDING'), card(3, 'E', null, 'GRINDING')]);
+  assert.strictEqual(out.length, 2);
+  assert.ok(out[0].is_group); assert.strictEqual(out[0].material_name, 'A + B'); assert.strictEqual(out[0].process_type, 'GRINDING');
+  assert.strictEqual(out[0].quantity, 10); assert.strictEqual(out[0].planned_seconds, 120);
+  // a Roasting card never pairs with the Grinding card of its partner
+  const mixed = rp.mergePairCards([card(1, 'A', 2, 'ROASTING'), card(2, 'B', 1, 'GRINDING')]);
+  assert.strictEqual(mixed.length, 2);
+});

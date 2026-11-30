@@ -4,6 +4,7 @@ import { Text } from 'react-native-paper';
 import { MaterialCommunityIcons as MCI } from '@expo/vector-icons';
 import SelectField from './SelectField';
 import { COLORS } from '../theme';
+import { isPartnerItem, suggestPairs } from '../roastPairUtils';
 
 // New Batch popup: Sequential / Simultaneous + Roasting partner pairs.
 //   mode  : 'SEQUENTIAL' | 'SIMULTANEOUS' (only asked when the recipe has Filtering)
@@ -11,16 +12,14 @@ import { COLORS } from '../theme';
 // Only materials that the recipe marks "Roasting with Partner" (and that are in this batch) can be paired.
 // A material that is marked but not paired simply roasts alone. The server validates everything again.
 
-export const isPartnerItem = (i) => i.roast_type === 'ROAST_PARTNER' && i.process_type !== 'FILTER_ONLY';
-export const cleanPairs = (pairs) => (pairs || []).filter((p) => p.a && p.b).map((p) => ({ lead_material_id: p.a, partner_material_id: p.b }));
-export const pairError = (pairs) => ((pairs || []).some((p) => (p.a && !p.b) || (!p.a && p.b)) ? 'Select both materials of each roasting pair, or remove the pair' : '');
+export { isPartnerItem, cleanPairs, pairError, suggestPairs } from '../roastPairUtils';
 
 const MODES = [
   { value: 'SEQUENTIAL', icon: 'arrow-right-bold-outline', title: 'Sequential', text: 'Roasting starts only after ALL Filtering of the batch is completed.' },
   { value: 'SIMULTANEOUS', icon: 'call-split', title: 'Simultaneously', text: 'Each roasting pair starts as soon as its own Filtering is completed. Other Filtering continues meanwhile.' },
 ];
 
-export default function RoastPlanSection({ active, needsFiltering, mode, onMode, pairs, onPairs, error, canPair = true }) {
+export default function RoastPlanSection({ active, needsFiltering, mode, onMode, pairs, onPairs, error }) {
   const eligible = (active || []).filter(isPartnerItem);
   const maxRows = Math.floor(eligible.length / 2);
   const optionsFor = (n, side) => {
@@ -30,7 +29,7 @@ export default function RoastPlanSection({ active, needsFiltering, mode, onMode,
   };
   const setCell = (n, side) => (v) => onPairs(pairs.map((p, j) => (j === n ? { ...p, [side]: v } : p)));
 
-  if (!needsFiltering && (!canPair || eligible.length < 2)) return null;
+  if (!needsFiltering && eligible.length < 2) return null;
   return (
     <View style={{ marginBottom: 12 }}>
       {needsFiltering && (
@@ -52,7 +51,7 @@ export default function RoastPlanSection({ active, needsFiltering, mode, onMode,
         </View>
       )}
 
-      {canPair && eligible.length >= 2 && (
+      {eligible.length >= 2 && (
         <View style={{ marginTop: needsFiltering ? 10 : 0 }}>
           <Text style={t.head}>ROASTING PARTNERS</Text>
           <Text style={t.note}>Pair materials that are roasted together on one machine. The pairing is saved with the batch and cannot be changed while roasting. A material left unpaired roasts alone.</Text>
@@ -66,12 +65,18 @@ export default function RoastPlanSection({ active, needsFiltering, mode, onMode,
               </Pressable>
             </View>
           ))}
-          {pairs.length < maxRows && (
-            <Pressable onPress={() => onPairs([...pairs, { a: null, b: null }])} style={t.add} accessibilityRole="button">
-              <MCI name="plus" size={16} color={COLORS.green} />
-              <Text style={t.addText}>Add roasting pair</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>
+            {pairs.length < maxRows && (
+              <Pressable onPress={() => onPairs([...pairs, { a: null, b: null }])} style={[t.add, { marginRight: 16 }]} accessibilityRole="button">
+                <MCI name="plus" size={16} color={COLORS.green} />
+                <Text style={t.addText}>Add roasting pair</Text>
+              </Pressable>
+            )}
+            <Pressable onPress={() => onPairs(suggestPairs(active))} style={t.add} accessibilityRole="button">
+              <MCI name="auto-fix" size={16} color={COLORS.primary} />
+              <Text style={[t.addText, { color: COLORS.primary }]}>Suggest pairs</Text>
             </Pressable>
-          )}
+          </View>
         </View>
       )}
       {!!error && <Text style={t.err}>{error}</Text>}

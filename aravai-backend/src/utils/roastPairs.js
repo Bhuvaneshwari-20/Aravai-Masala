@@ -109,14 +109,14 @@ function resolveStartGroup(b, ids, derive) {
   return { managed: true, mats: [first, mate] };
 }
 
-/* ---------- queue: one Roasting card per saved pair ---------- */
+/* ---------- queue: one Roasting card and one Grinding card per saved pair ---------- */
 function mergePairCards(items) {
   const byKey = new Map(items.map((i) => [i.key, i]));
   const skip = new Set();
   const out = [];
   for (const i of items) {
     if (skip.has(i.key)) continue;
-    const mate = i.process_type === 'ROASTING' && i.pair_material_id ? byKey.get(`${i.batch_id}:${i.pair_material_id}:ROASTING`) : null;
+    const mate = i.pair_material_id ? byKey.get(`${i.batch_id}:${i.pair_material_id}:${i.process_type}`) : null;   // Roasting and Grinding cards
     if (!mate || mate.pair_material_id !== i.material_id || mate.status !== i.status) { out.push(i); continue; }
     skip.add(mate.key);
     const members = [i, mate].map((x) => ({ key: x.key, material_id: x.material_id, material_name: x.material_name, quantity: x.quantity, status: x.status, session: x.session }));

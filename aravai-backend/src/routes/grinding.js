@@ -8,6 +8,8 @@ router.get('/queue', authorize('grinding', 'view'), c.queue);
 router.get('/history', authorize('grinding', 'view'), c.history);
 router.post('/start', authorize('grinding', 'create'), c.start);
 router.post('/stop', authorize('grinding', 'create'), c.stop);
+router.post('/start-group', authorize('grinding', 'create'), c.startGroup);   // saved partner pair, one grinding machine
+router.post('/stop-group', authorize('grinding', 'create'), c.stopGroup);
 router.post('/alert', authorize('grinding', 'view'), c.alert);
 // old form endpoints (kept)
 router.get('/', authorize('grinding', 'view'), c.list);

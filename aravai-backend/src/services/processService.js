@@ -181,7 +181,7 @@ function toCard(b, m, type, ev) {
     material_id: m.material_id, material_code: m.material_code, material_name: m.material_name,
     quantity: ev.input == null ? null : r3(ev.input), status: ev.status, reason: ev.reason || '', awaiting_proceed: !!ev.awaiting_proceed,
     roast_type: type === 'ROASTING' ? (m.roast_type || null) : null, partner_required: type === 'ROASTING' && partnerRequired(b, m),
-    pair_managed: type === 'ROASTING' && rp.isManaged(m), pair_material_id: type === 'ROASTING' ? (m.pair_id || null) : null,
+    pair_managed: ['ROASTING', 'GRINDING'].includes(type) && rp.isManaged(m), pair_material_id: ['ROASTING', 'GRINDING'].includes(type) ? (m.pair_id || null) : null,
     delayed: ev.status === 'RUNNING' && s.remaining_sec < 0, batch_status: b.status,
     planned_seconds: plannedFor(m, type),   // CONFIGURED duration (null = not configured: the worker enters the manual duration)
     session: s ? {
@@ -252,12 +252,12 @@ async function queue(type, q) {
   const counts = { ALL: items.length, PENDING: 0, WAITING: 0, RUNNING: 0, COMPLETED: 0, DELAYED: 0 };
   items.forEach((i) => { counts[i.status] += 1; if (i.delayed) counts.DELAYED += 1; });
 
-  const [mach] = await pool.query(
-    `SELECT m.id, m.machine_code, m.machine_name, r.batch_no, r.material_name
-       FROM machine_master m
-       LEFT JOIN (SELECT s.machine_id, b.batch_no, GROUP_CONCAT(mt.material_name ORDER BY s.id SEPARATOR ' + ') AS material_name FROM process_sessions s JOIN batch_master b ON b.id = s.batch_id
-                    JOIN materials mt ON mt.id = s.material_id WHERE s.status = 'RUNNING' GROUP BY s.machine_id, b.batch_no) r ON r.machine_id = m.id
-      WHERE m.machine_type = ? AND m.status IN ('ACTIVE','IDLE') ORDER BY m.machine_code`, [cfg.machine]);
+const [mach] = await pool.query(
+  `SELECT m.id, m.machine_code, m.machine_name, r.batch_no, r.material_name
+     FROM machine_master m
+     LEFT JOIN (SELECT s.machine_id, b.batch_no, GROUP_CONCAT(mt.material_name ORDER BY s.id SEPARATOR ' + ') AS material_name FROM process_sessions s JOIN batch_master b ON b.id = s.batch_id
+                  JOIN materials mt ON mt.id = s.material_id WHERE s.status = 'RUNNING' AND s.group_lead = 1 GROUP BY s.machine_id, b.batch_no) r ON r.machine_id = m.id
+    WHERE m.machine_type = ? AND m.status IN ('ACTIVE','IDLE') ORDER BY m.machine_code`, [cfg.machine]);
   return {
     process_type: type, label: cfg.label, items, counts,
     machines: mach.filter((m) => !m.batch_no).map((m) => ({ id: m.id, machine_code: m.machine_code, machine_name: m.machine_name })),
@@ -303,7 +303,7 @@ async function start(type, body, user, ip) {
     if (ev.status === 'COMPLETED') throw new AppError(`${m.material_name} is already completed. Saved records cannot be started again`, 409);
     if (ev.status !== 'PENDING') throw new AppError(ev.reason || `${m.material_name} is not ready yet`, 409);
     if (!(ev.input > 0)) throw new AppError('There is no quantity to process for this material');
-    if (type === 'ROASTING' && m.pair_id) { const mate = rp.mateOf(b, m); throw new AppError(`${m.material_name} is paired with ${mate ? mate.material_name : 'its partner'}. They are roasted together on one machine`, 409); }
+    if (['ROASTING', 'GRINDING'].includes(type) && m.pair_id) { const mate = rp.mateOf(b, m); throw new AppError(`${m.material_name} is paired with ${mate ? mate.material_name : 'its partner'}. They are processed together on one machine`, 409); }
     if (type === 'ROASTING' && partnerRequired(b, m)) throw new AppError(`${m.material_name} is set to Roasting with Partner. Use "Select Partner" to roast it together with its partner materials`, 409);
 
     // 3) duration: configured (Material Master) is never changed. manual = optional override, effective = what the timer uses.
@@ -331,7 +331,10 @@ async function start(type, body, user, ip) {
           dur.configuredSec, dur.manualSec, dur.effectiveSec, dur.reason]);
       id = r.insertId;
     } catch (e) {
-      if (e.code === 'ER_DUP_ENTRY') throw new AppError('This machine or this material was just started by someone else. Reload and try again', 409);
+       if (e.code === 'ER_DUP_ENTRY') {
+        console.error('startGroup duplicate:', e.sqlMessage);   // names the key: uq_ps_machine = machine key, uq_ps_material = material key
+        throw new AppError('This machine or one of the materials was just started by someone else. Reload and try again', 409);
+      }
       throw e;
     }
     await audit({ userId: user.id, action: 'CREATE', table: 'process_sessions', recordId: id,
@@ -483,7 +486,7 @@ async function proceed(body, user, ip) {
  * The first row is the lead (group_lead = 1) and holds the machine; the others (group_lead = 0) share its group_id.
  * Configured duration of a combined roast = the longest configured Roasting time of the picked materials. */
 async function startGroup(body, user, ip) {
-  const type = 'ROASTING'; const cfg = TYPES[type];
+  const type = body.process_type === 'GRINDING' ? 'GRINDING' : 'ROASTING'; const cfg = TYPES[type];   // set by the route, never by the client
   if (!body.batch_id) throw new AppError('Batch is required');
   const derive = !Array.isArray(body.material_ids);   // cards of a saved pair send only material_id: the server reads the saved partner itself
   if (derive && !body.material_id) throw new AppError('Select the materials to roast together');
@@ -510,7 +513,9 @@ async function startGroup(body, user, ip) {
     if (bm.status !== 'IN_PROGRESS') throw new AppError(`Batch ${bm.batch_no} is ${String(bm.status).toLowerCase().replace('_', ' ')}`, 409);
     if (!cfg.stages.includes(bm.current_stage)) throw new AppError(`Batch ${bm.batch_no} is at the ${bm.current_stage} stage`, 409);
     const b = (await loadContext(conn, [batchId])).get(batchId);
-    const grp = rp.resolveStartGroup(b, ids, derive);   // batch with saved pairs: exactly the saved pair, a different partner is rejected
+    if (type === 'GRINDING' && bm.current_stage !== 'GRINDING') throw new AppError(`Batch ${bm.batch_no}: Grinding starts only after all Filtering and Roasting are completed`, 409);
+    const grp = rp.resolveStartGroup(b, ids, derive);  // batch with saved pairs: exactly the saved pair, a different partner is rejected
+    if (type === 'GRINDING' && !grp.managed) throw new AppError('Only saved partner pairs are ground together. Grind this material individually', 409);
     if (!grp.managed && ids.length < 2) throw new AppError('Select at least two materials to combine. To roast one material, choose Roast Individually');
     const picked = grp.mats.map((m) => {
       // (m comes from the resolved group)
@@ -518,7 +523,7 @@ async function startGroup(body, user, ip) {
       const ev = evalCard(b, m, type);
       if (!ev) throw new AppError(`${m.material_name} is Filtering Only and is not roasted`, 409);
       if (m.roast_type === 'ROAST_ONLY') throw new AppError(`${m.material_name} is set to Only Roasting and cannot be roasted together with other materials`, 409);
-      if (ev.status !== 'PENDING') throw new AppError(`${m.material_name} is not ready for Roasting yet${ev.reason ? `: ${ev.reason}` : ''}`, 409);
+      if (ev.status !== 'PENDING') throw new AppError(`${m.material_name} is not ready for ${cfg.label} yet${ev.reason ? `: ${ev.reason}` : ''}`, 409);
       if (!(ev.input > 0)) throw new AppError(`There is no quantity to roast for ${m.material_name}`);
       return { m, input: ev.input };
     });
@@ -526,7 +531,7 @@ async function startGroup(body, user, ip) {
     // duration: longest configured Roasting time of the picked materials; manual override optional (reason mandatory when it differs)
     const cfgSec = Math.max(0, ...picked.map((x) => plannedFor(x.m, type) || 0)) || null;
     const dur = resolveDuration({ configuredSec: cfgSec, manualRaw: body.manual_minutes ?? body.expected_minutes,
-      reasonRaw: body.duration_reason, label: 'roasting' });
+      reasonRaw: body.duration_reason, label: type.toLowerCase() });
     if (dur.effectiveSec > 86400) throw new AppError('Duration cannot be more than 24 hours');
     const minutes = Math.max(Math.ceil(dur.effectiveSec / 60), 1);
 
@@ -575,22 +580,23 @@ async function startGroup(body, user, ip) {
 
 // Stop / Complete a combined roast: every material of the group needs its own O/P weight. One transaction, all or nothing.
 async function stopGroup(body, user, ip) {
+  const type = body.process_type === 'GRINDING' ? 'GRINDING' : 'ROASTING';   // set by the route, never by the client
   const gid = v.toId(body.group_id, 'group');
   if (!Array.isArray(body.outputs) || !body.outputs.length) throw new AppError('Enter the O/P weight of every material');
   const want = new Map(body.outputs.map((o) => [Number(o.session_id), o.output_weight]));
   return withTransaction(async (conn) => {
     const [rows] = await conn.query(
       `SELECT s.id, mt.material_name FROM process_sessions s JOIN materials mt ON mt.id = s.material_id
-        WHERE s.group_id = ? AND s.process_type = 'ROASTING' AND s.status = 'RUNNING' ORDER BY s.id FOR UPDATE`, [gid]);
+        WHERE s.group_id = ? AND s.process_type = ? AND s.status = 'RUNNING' ORDER BY s.id FOR UPDATE`, [gid, type]);
     if (!rows.length) throw new AppError('This combined roasting is already completed', 409);
     const [[{ endAt }]] = await conn.query("SELECT DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s') AS endAt");   // ONE end time for the whole pair
     const miss = rows.filter((r) => !(Number(want.get(r.id)) > 0));
     if (miss.length) throw new AppError(`Enter the O/P weight for: ${miss.map((r) => r.material_name).join(', ')}`);
-    const note = `Combined roast: ${rows.map((r) => r.material_name).join(' + ')}`;
+   const note = `Combined ${type === 'GRINDING' ? 'grind' : 'roast'}: ${rows.map((r) => r.material_name).join(' + ')}`;
     const remarks = [note, body.remarks ? String(body.remarks).trim() : ''].filter(Boolean).join(' - ').slice(0, 255);
     let last = null;
     for (const r of rows) {
-      last = await stop('ROASTING', { session_id: r.id, output_weight: want.get(r.id), remarks, temp_before: body.temp_before, std_temp: body.std_temp, temp_after: body.temp_after }, user, ip, conn, endAt);
+     last = await stop(type, { session_id: r.id, output_weight: want.get(r.id), remarks, temp_before: body.temp_before, std_temp: body.std_temp, temp_after: body.temp_after, mesh_id: body.mesh_id, sieved: body.sieved }, user, ip, conn,endAt);
     }
     return { group_id: gid, count: rows.length, batch_moved: last ? last.batch_moved : null };
   });

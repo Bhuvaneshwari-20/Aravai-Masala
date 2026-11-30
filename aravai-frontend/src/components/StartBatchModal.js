@@ -11,7 +11,7 @@ import FormRow from './FormRow';
 import useOptions from '../hooks/useOptions';
 import useLayout from '../hooks/useLayout';
 import WeightImageVerify from './WeightImageVerify';
-import RoastPlanSection, { cleanPairs, pairError } from './RoastPlanSection';
+import RoastPlanSection, { cleanPairs, pairError, suggestPairs } from './RoastPlanSection';
 import { ErrorBox, InfoBox, ModalFooter } from './FormBits';
 import { COLORS, fmt } from '../theme';
 import { REQUIRE_WEIGHT_PHOTO } from '../config';
@@ -230,7 +230,7 @@ export default function StartBatchModal({ visible, onDismiss, onSaved }) {
       try {
         const r = await fetchRecipe(productId);
         if (!r) { if (live) setErr('This product has no active recipe. Create the recipe first.'); }
-        else if (live) setRecipe(r);
+        else if (live) { setRecipe(r); setPairs(suggestPairs(r.ingredients)); }   // A+B, C+D ... suggested from the recipe; the operator can change them
       } catch (e) { if (live) setErr(errMsg(e)); }
       if (live) setLoadingRecipe(false);
     })();
