@@ -14,10 +14,10 @@ export const MENU = [
   { module: 'packing', label: 'Packing', icon: '📫', color: '#06B6D4', screen: 'PackingList' },
   { module: 'tracking', label: 'Batch Tracking', icon: '🧭', color: '#0E7490', screen: 'TrackingList' },
   { module: 'process_loss', label: 'Process Yield & Loss', icon: '📉', color: '#B01E1E', screen: 'ProcessLossList' },
-  // ---- Purchase Management (Quotation / Purchase Order / GRN have no screen yet: they show as SOON) ----
-{ module: 'purchase', label: 'Indent', icon: '📝', color: '#B45309' },
-  { module: 'quotation', label: 'Quotation', icon: '💬', color: '#7C3AED' },
-  { module: 'purchase_order', label: 'Purchase Order', icon: '🛒', color: '#0891B2' },
+ // ---- Purchase Management (Quotation / Purchase Order / GRN have no screen yet: they show as SOON) ----
+  { module: 'purchase', label: 'Indent', icon: '🛒', color: '#0F766E', screen: 'IndentList' },
+  { module: 'quotation', label: 'Vendor Quotation', icon: '📑', color: '#6D28D9', screen: 'QuotationList' },
+  { module: 'po', label: 'Purchase Order', icon: '🧾', color: '#6D28D9', screen: 'POList' },
   { module: 'grn', label: 'GRN', icon: '📥', color: '#16A34A' },
   { module: 'finished_goods', label: 'Finished Goods Stock', icon: '✅', color: '#22C55E' },
   { module: 'reports', label: 'Reports', icon: '📈', color: '#6366F1' },
@@ -35,7 +35,7 @@ export const MENU = [
 export const GROUPS = [
   // order follows the factory flow: set up masters -> produce -> stock & tracking -> sell & dispatch -> admin
  { title: 'Masters', icon: 'database', color: '#C62828', modules: ['material', 'vendor', 'product', 'recipe', 'machine'] },
-  { title: 'Purchase Management', icon: 'cart-arrow-down', color: '#B45309', modules: ['purchase', 'quotation', 'purchase_order', 'grn'] },
+   { title: 'Purchase Management', icon: 'cart-arrow-down', color: '#B45309', modules: ['purchase','quotation','po', 'grn'] },
   { title: 'Production', icon: 'factory', color: '#D97706', modules: ['batching', 'filtering', 'roasting', 'grinding', 'blending', 'packing'] },
   { title: 'Stock & Tracking', icon: 'chart-box', color: '#6D28D9', modules: ['stock', 'finished_goods', 'tracking', 'process_loss', 'reports'] },
   { title: 'Sales Management', icon: 'cart', color: '#047857', modules: ['sales_dashboard', 'sales_entry', 'sales_delivery', 'sales_history', 'sales_return', 'sales_report'] },

@@ -15,6 +15,20 @@ await require('./utils/ensureRoastPartner')(pool);
     try { await require('./utils/ensureRoastTime')(pool); } // adds materials.roast_seconds + batching_details.roast_seconds if missing
   catch (e) { console.error(`WARNING: roast time columns could not be added: ${e.message}`); }
 
+  try { await require('./utils/ensureQuotations')(pool); } // creates the vendor quotation tables if missing
+  catch (e) { console.error(`WARNING: quotation tables could not be created: ${e.message}`); }
+
+
+  try { await require('./utils/ensurePurchaseOrders')(pool); }
+catch (e) { console.error(`WARNING: purchase order tables could not be created: ${e.message}`); }
+
+try { await require('./utils/ensureQuotationEmail')(pool); }
+catch (e) { console.error(`WARNING: quotation email columns could not be added: ${e.message}`); }
+try { await require('./utils/ensureQuotationAwards')(pool); }
+catch (e) { console.error(`WARNING: quotation awards table could not be created: ${e.message}`); }
+
+
+
 
   try { await require('./utils/ensureNotifications')(pool); } // creates notifications / phone alert tables if missing
   catch (e) { console.error(`WARNING: notification tables could not be created: ${e.message}`); }

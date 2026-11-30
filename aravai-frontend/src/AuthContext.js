@@ -30,9 +30,13 @@ const canFor = (roleName, permissions, module, action = 'view', explicit = false
     const p = (permissions || []).find((x) => x.module === module);
     return !!(p && p[`can_${action}`]);
   }
-    if (roleName === 'Manager') return module === 'purchase' && (action === 'view' || action === 'approve');
+    if (roleName === 'Manager')  {
+  return (module === 'purchase' || module === 'quotation') && (action === 'view' || action === 'approve');
+}
   if (permissions === 'ALL') return true;
   const a = LEGACY[action] || action;
+
+
   const list = permissions || [];
   const p = list.find((x) => x.module === module) || list.find((x) => x.module === FOLLOWS[module]);
   return !!(p && p[`can_${a}`]);

@@ -27,6 +27,7 @@ export const GROUPS = [
   { title: 'Stock & Tracking', icon: 'chart-box', color: '#6D28D9', modules: ['stock', 'tracking', 'finished_goods', 'reports'] },
   { title: 'Admin', icon: 'shield-account', color: '#BE185D', modules: ['users'] },
 ];
+
 // ---- Permission switches the Super Admin can give per module (User Access & Permission Management) ----
 // "View" is the sidebar tick itself. These are the extra switches; only the ones that make sense for a module are listed.
 export const ACTION_LABELS = {

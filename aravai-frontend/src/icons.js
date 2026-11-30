@@ -35,7 +35,8 @@ export const ICON = {
   "sales_report": "chart-bar",
   "materials": "package-variant",
   "low": "alert-circle",
-  "vendors": "store"
+  "vendors": "store",
+   "quotation": "file-document-edit-outline"
 };
 
 // darker spice shades for icons on tinted tiles

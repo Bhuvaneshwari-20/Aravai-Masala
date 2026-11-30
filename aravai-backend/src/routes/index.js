@@ -25,4 +25,6 @@ router.use('/dashboard', require('./dashboard'));
 router.use('/wastage', require('./wastage'));
 router.use('/indents', require('./indents'));
 router.use('/sales', require('./sales'));
+router.use('/quotations', require('./quotations'));
+router.use('/purchase-orders', require('./purchaseOrders'));
 module.exports = router;

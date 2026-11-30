@@ -318,9 +318,15 @@ async function start(body, userId, ip) {
   if (!body.machine_id) throw new AppError('Select a machine');
   const batchId = v.toId(body.batch_id, 'batch');
   const machineId = v.toId(body.machine_id, 'machine');
-  const time = h.reqTime(body.start_time, 'Start time');
+const startNow =
+  body.start_now === true ||
+  body.start_now === 'true' ||
+  !body.start_time;
 
-  return withTransaction(async (conn) => {
+const time = startNow
+  ? null
+  : h.reqTime(body.start_time, 'Start time');
+    return withTransaction(async (conn) => {
     // the machine row is locked first, so two users cannot take the same machine at the same moment
     const [[mc]] = await conn.query('SELECT id, machine_name, machine_type, status FROM machine_master WHERE id = ? FOR UPDATE', [machineId]);
     if (!mc) throw new AppError('Selected machine does not exist', 404);
@@ -348,8 +354,12 @@ async function start(body, userId, ip) {
     const [[n]] = await conn.query(
       "SELECT DATE_FORMAT(NOW(), '%Y-%m-%d') AS d, DATE_FORMAT(NOW(), '%H:%i') AS hm, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s') AS full");
     // the start time field only has hours:minutes. When it is the current minute (the default), use the exact current second
-    const startStr = time === n.hm ? n.full : `${n.d} ${time}:00`;
-    const [[fut]] = await conn.query('SELECT (? > NOW() + INTERVAL ? MINUTE) AS fut', [startStr, START_TOLERANCE_MIN]);
+const startStr = startNow
+  ? n.full
+  : time === n.hm
+    ? n.full
+    : `${n.d} ${time}:00`;
+        const [[fut]] = await conn.query('SELECT (? > NOW() + INTERVAL ? MINUTE) AS fut', [startStr, START_TOLERANCE_MIN]);
     if (Number(fut.fut)) throw new AppError('Start time cannot be later than the current time');
 
     const [r] = await conn.query(

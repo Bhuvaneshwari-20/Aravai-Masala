@@ -19,7 +19,6 @@ import ModalShell from '../../components/ModalShell';
 import FormField from '../../components/FormField';
 import FormRow from '../../components/FormRow';
 import SelectField from '../../components/SelectField';
-import TimeField from '../../components/TimeField';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import { fmtDuration } from '../../components/DurationField';
 import DurationFields, { checkDuration, overrideMessage, durText } from '../../components/DurationFields';
@@ -196,15 +195,15 @@ function BlendCard({ g, machines, canAct, fetchedAt, draft, setDraft, busy, err,
           <IngredientList items={g.ingredients} total={g.quantity} />
           <View style={s.formBox}>
             <SectionLabel>START BLENDING</SectionLabel>
-            <SelectField label="Blending machine *" value={d.machine_id || null} options={machines} onChange={(v) => setDraft({ machine_id: v })} error={err && err.machine} />
-            {!machines.length && <Text style={s.noMachine}>No blending machine is available right now.</Text>}
-            <TimeField label="Start time *" value={d.start_time || ''} onChangeText={(t) => setDraft({ start_time: t })} error={err && err.start} />
-            <DurationFields configuredSec={g.planned_seconds} manual={d.manual} reason={d.reason} onChange={setDraft} err={err} />
-            <View style={s.endPill}>
-              <MCI name="flag-checkered" size={17} color={COLORS.green} />
-              <Text style={s.endLabel}>Expected completion</Text>
-              <Text style={s.endValue}>{previewEnd(d.start_time, checkDuration(g.planned_seconds, d.manual, d.reason).effMin)}</Text>
-            </View>
+<SelectField label="Blending machine *" value={d.machine_id || null} options={machines} onChange={(v) => setDraft({ machine_id: v })} error={err && err.machine} />
+{!machines.length && <Text style={s.noMachine}>No blending machine is available right now.</Text>}
+<DurationFields configuredSec={g.planned_seconds} manual={d.manual} reason={d.reason} onChange={setDraft} err={err} />
+<View style={s.endPill}>
+  <MCI name="flag-checkered" size={17} color={COLORS.green} />
+  <Text style={s.endLabel}>Expected completion (if started now)</Text>
+  <Text style={s.endValue}>{previewEnd(nowHHMM(), checkDuration(g.planned_seconds, d.manual, d.reason).effMin)}</Text>
+</View>
+<Text style={s.startNote}>The timer starts only when you press Start. The start time is taken from the server clock.</Text>
           </View>
           {!!(err && err.server) && <Text style={s.err}>{err.server}</Text>}
           {canAct && (
@@ -220,12 +219,12 @@ function BlendCard({ g, machines, canAct, fetchedAt, draft, setDraft, busy, err,
       {running && (
         <View>
           <View style={[s.timer, { backgroundColor: st.bg }]}>
-            <Text style={[s.timerLabel, { color: st.color }]}>{delayed ? 'OVER EXPECTED TIME' : soon ? 'COMPLETING SOON' : 'RUNNING FOR'}</Text>
-            <Text style={[s.timerVal, { color: st.color }]}>{delayed ? `+${clock(remaining)}` : clock(elapsed)}</Text>
+            <Text style={[s.timerLabel, { color: st.color }]}>{delayed ? 'OVER EXPECTED TIME' : soon ? 'COMPLETING SOON' : 'TIME LEFT'}</Text>
+            <Text style={[s.timerVal, { color: st.color }]}>{delayed ? `+${clock(remaining)}` : clock(remaining)}</Text>
             <View style={s.timerTrack}><View style={[s.timerFill, { width: `${pct}%`, backgroundColor: st.color }]} /></View>
-            <Text style={s.timerSub}>{delayed ? `Elapsed ${clock(elapsed)} · the machine keeps running until you press Stop` : `Time left ${clock(remaining)}  ·  Effective ${fmtDuration(total)}`}</Text>
+            <Text style={s.timerSub}>{delayed ? `Elapsed ${clock(elapsed)} · the machine keeps running until you press Stop` : `Elapsed ${clock(elapsed)}  ·  Effective ${fmtDuration(total)}`}</Text>
           </View>
-          <StatGrid>
+                    <StatGrid>
             <Stat label="QUANTITY" value={`${fmt(g.quantity)} kg`} strong />
             <Stat label="MACHINE" value={`${ses.machine_code} · ${ses.machine_name}`} />
             <Stat label="START TIME" value={t12(ses.start_time)} />
@@ -395,30 +394,29 @@ export default function BlendingListScreen() {
   const chips = [{ value: 'ALL', label: `All${data ? ` (${data.items.length})` : ''}` }].concat(
     ['RUNNING', 'PENDING', 'WAITING', 'COMPLETED', 'DELAYED'].map((k) => ({ value: k, label: `${STATUS[k].label.charAt(0)}${STATUS[k].label.slice(1).toLowerCase()}${data ? ` (${countOf(k)})` : ''}` })));
 
-  const draftOf = (g) => {
-    const d = drafts[g.batch_id] || {};
-    return { machine_id: d.machine_id, start_time: d.start_time !== undefined ? d.start_time : nowHHMM(), manual: d.manual !== undefined ? d.manual : '', reason: d.reason || '' };
-  };
+const draftOf = (g) => {
+  const d = drafts[g.batch_id] || {};
+  return { machine_id: d.machine_id, manual: d.manual !== undefined ? d.manual : '', reason: d.reason || '' };
+};
   const setDraft = (g) => (patch) => { setDrafts((p) => ({ ...p, [g.batch_id]: { ...draftOf(g), ...patch } })); setErrs((p) => ({ ...p, [g.batch_id]: undefined })); };
 
-  const start = async (g, confirmed) => {
-    const d = draftOf(g);
-    const { e, changed } = checkDuration(g.planned_seconds, d.manual, d.reason);
-    if (!d.machine_id) e.machine = 'Select a machine';
-    if (!TIME_RE.test(d.start_time || '')) e.start = 'Select the start time';
-    if (Object.keys(e).length) { setErrs((p) => ({ ...p, [g.batch_id]: e })); return; }
-    if (changed && !confirmed) { setOverrideFor(g); return; }
-    setOverrideFor(null);
-    setBusyKey(g.batch_id);
-    try {
-      await api.post('/blending/start', { batch_id: g.batch_id, machine_id: d.machine_id, start_time: d.start_time,
-        manual_minutes: d.manual !== '' ? Number(d.manual) : undefined, duration_reason: changed ? d.reason.trim() : undefined });
-      setDrafts((p) => ({ ...p, [g.batch_id]: undefined }));
-      toast(`${g.batch_no} blending started`);
-      await load(true);
-    } catch (x) { setErrs((p) => ({ ...p, [g.batch_id]: { server: errMsg(x) } })); await load(true); }
-    setBusyKey(null);
-  };
+const start = async (g, confirmed) => {
+  const d = draftOf(g);
+  const { e, changed } = checkDuration(g.planned_seconds, d.manual, d.reason);
+  if (!d.machine_id) e.machine = 'Select a machine';
+  if (Object.keys(e).length) { setErrs((p) => ({ ...p, [g.batch_id]: e })); return; }
+  if (changed && !confirmed) { setOverrideFor(g); return; }
+  setOverrideFor(null);
+  setBusyKey(g.batch_id);
+  try {
+    await api.post('/blending/start', { batch_id: g.batch_id, machine_id: d.machine_id,
+      manual_minutes: d.manual !== '' ? Number(d.manual) : undefined, duration_reason: changed ? d.reason.trim() : undefined });
+    setDrafts((p) => ({ ...p, [g.batch_id]: undefined }));
+    toast(`${g.batch_no} blending started`);
+    await load(true);
+  } catch (x) { setErrs((p) => ({ ...p, [g.batch_id]: { server: errMsg(x) } })); await load(true); }
+  setBusyKey(null);
+};
   const onStopped = () => {
     const g = stopFor; setStopFor(null);
     toast(`${g.batch_no} blending completed - batch moved to Packing`);
@@ -535,4 +533,5 @@ const s = StyleSheet.create({
     padding: 14, marginHorizontal: 12, marginTop: 4, marginBottom: 6 },
   bhBack: { width: 40, height: 40, borderRadius: 20, backgroundColor: COLORS.bg, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: COLORS.border },
   bhNo: { fontSize: 22, fontWeight: '900', color: COLORS.text },
+startNote: { fontSize: 11.5, fontWeight: '600', color: COLORS.grey, marginTop: 8, lineHeight: 16 },
 });
