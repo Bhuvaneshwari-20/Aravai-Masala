@@ -48,7 +48,7 @@ export default function IndentDetailModal({ visible, id, onDismiss }) {
               <View style={{ flex: 1 }}>
                 <Text style={{ fontWeight: '800', color: COLORS.text }}>{i.material_name}</Text>
                 {!!i.specification && <Text style={{ color: COLORS.grey, fontSize: 12 }}>{i.specification}</Text>}
-                <Text style={{ color: COLORS.grey, fontSize: 12 }}>Stock {qty(i.available_qty)} {i.unit} · To buy {qty(Math.max(0, Number(i.required_qty) - Number(i.available_qty)))} {i.unit} · Need by {d10(i.required_date)}</Text>
+                <Text style={{ color: COLORS.grey, fontSize: 12 }}>Stock {qty(i.available_qty)} {i.unit} · To buy {qty(i.required_qty)} {i.unit} · Need by {d10(i.required_date)}</Text>
               </View>
               <Text style={{ fontWeight: '900', color: COLORS.text }}>{qty(i.required_qty)} {i.unit}</Text>
             </View>

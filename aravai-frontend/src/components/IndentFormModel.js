@@ -62,7 +62,7 @@ export default function IndentFormModal({ visible, indent, onDismiss, onSaved })
 
   const mat = materials.find((m) => m.value === line.material_id);
   const setL = (k) => (v) => setLine((p) => ({ ...p, [k]: v }));
-  const toBuy = mat && Number(line.required_qty) > 0 ? Math.max(0, Number(line.required_qty) - mat.stock) : null;
+ const toBuy = Number(line.required_qty) > 0 ? Number(line.required_qty) : null;
 
   const addLine = () => {
     const e = {};
@@ -121,7 +121,7 @@ export default function IndentFormModal({ visible, indent, onDismiss, onSaved })
             <FormField label={`Required Quantity${mat ? ` (${mat.unit})` : ''} *`} numeric value={line.required_qty} onChangeText={setL('required_qty')} error={errors.required_qty} />
           </Pair>
           <Pair>
-            <FormField label="Items to Purchase" value={toBuy === null ? '' : `${qty(toBuy)} ${mat.unit}`} editable={false} />
+            <FormField label="Items to Purchase" value={toBuy === null ? '' : `${qty(toBuy)} ${mat ? mat.unit : ''}`} editable={false} />
             <DateField label="Required Date *" value={line.required_date} onChangeText={setL('required_date')} error={errors.required_date} min={indentDate} />
           </Pair>
           <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 4 }}>
@@ -143,7 +143,7 @@ export default function IndentFormModal({ visible, indent, onDismiss, onSaved })
             <Text style={{ width: 24, color: COLORS.grey, fontWeight: '800' }}>{i + 1}</Text>
             <View style={{ flex: 1 }}>
               <Text style={{ fontWeight: '800', color: COLORS.text }}>{l.name}</Text>
-              <Text style={{ color: COLORS.grey, fontSize: 12 }}>Stock {qty(l.available)} {l.unit} · To buy {qty(Math.max(0, Number(l.required_qty) - l.available))} {l.unit} · Need by {l.required_date}</Text>
+              <Text style={{ color: COLORS.grey, fontSize: 12 }}>Stock {qty(l.available)} {l.unit} · To buy {qty(l.required_qty)} {l.unit} · Need by {l.required_date}</Text>
             </View>
             <Text style={{ fontWeight: '900', color: COLORS.text, marginRight: 6 }}>{qty(l.required_qty)} {l.unit}</Text>
             <Button compact onPress={() => setLines((p) => p.filter((x) => x.material_id !== l.material_id))} textColor={COLORS.danger}><MCI name="close" size={18} color={COLORS.danger} /></Button>

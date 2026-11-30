@@ -60,7 +60,7 @@ const { can, user, viewAs } = useAuth();
     const mine = r.requested_by === user?.id || user?.role_name === 'Super Admin';
     if (manager) {
       if (can('purchase', 'approve') && r.status === 'PENDING') {
-        a.push({ key: 'ap', icon: 'check', label: 'Approve', color: COLORS.green, onPress: () => run(() => api.patch(`/indents/${r.id}/approve`, {}), 'Indent approved') });
+        a.push({ key: 'ap', icon: 'check', label: 'Approve', color: COLORS.green, onPress: () => setAsk({ id: r.id, no: r.indent_no, what: 'approve' }) });
         a.push({ key: 'rj', icon: 'close', label: 'Reject', color: COLORS.danger, onPress: () => setAsk({ id: r.id, no: r.indent_no, what: 'reject' }) });
       }
       if (can('purchase', 'approve') && r.status === 'APPROVED' && re === 1) {
@@ -116,7 +116,7 @@ const { can, user, viewAs } = useAuth();
         onChanged={(what) => { setOpenId(null); list.reload();  toast({ approve: 'Indent approved', reject: 'Indent rejected', delete: 'Indent deleted', 'reedit-request': 'Re-edit request sent to Manager', 'reedit-allow': 'Re-edit allowed' }[what] || 'Done'); }} />
 
       <RemarkModal ask={ask} onDismiss={() => setAsk(null)}
-        onDone={(what) => { setAsk(null); list.reload(); toast(what === 'reject' ? 'Indent rejected' : 'Re-edit request sent to Manager'); }} />
+        onDone={(what) => { setAsk(null); list.reload(); toast(what === 'reject' ? 'Indent rejected' : what === 'approve' ? 'Indent approved' : 'Re-edit request sent to Manager');}} />
       <ConfirmDialog visible={!!del} busy={busy} title="Delete indent?" message={`${del?.indent_no || ''} will be permanently deleted.`}
         confirmText="Delete" onConfirm={removeIndent} onCancel={() => setDel(null)} />
 
@@ -180,23 +180,25 @@ function RemarkModal({ ask, onDismiss, onDone }) {
   const [err, setErr] = useState('');
   useEffect(() => { setRemark(''); setErr(''); setBusy(false); }, [ask]);
   const rej = ask?.what === 'reject';
+  const app = ask?.what === 'approve';
   const send = async () => {
-    if (!remark.trim()) { setErr('Enter the reason'); return; }
+   if (!app && !remark.trim()) { setErr('Enter the reason'); return; }
     setBusy(true); setErr('');
     try { await api.patch(`/indents/${ask.id}/${ask.what}`, { remark: remark.trim() }); setBusy(false); onDone(ask.what); }
     catch (e) { setErr(errMsg(e)); setBusy(false); }
   };
   return (
-    <ModalShell visible={!!ask} onDismiss={onDismiss} busy={busy} icon={rej ? 'close-circle-outline' : 'redo'} maxWidth={480}
-      title={rej ? 'Reject indent' : 'Request re-edit'} subtitle={ask?.no || ''}
+    <ModalShell visible={!!ask} onDismiss={onDismiss} busy={busy} icon={rej ? 'close-circle-outline' : app ? 'check-circle-outline' : 'redo'} maxWidth={480}
+      title={rej ? 'Reject indent' : app ? 'Approve indent' : 'Request re-edit'} subtitle={ask?.no || ''}
       footer={(
         <View style={{ flexDirection: 'row' }}>
           <Button mode="outlined" onPress={onDismiss} disabled={busy} textColor={COLORS.text} style={{ borderRadius: 10, borderColor: COLORS.border, marginRight: 10 }}>Cancel</Button>
-          <Button mode="contained" onPress={send} loading={busy} disabled={busy} buttonColor={rej ? COLORS.danger : COLORS.primary} style={{ borderRadius: 10 }}>{rej ? 'Reject' : 'Send Request'}</Button>
+          <Button mode="contained" onPress={send} loading={busy} disabled={busy}buttonColor={rej ? COLORS.danger : app ? COLORS.green : COLORS.primary} style={{ borderRadius: 10 }}>{rej ? 'Reject' : app ? 'Approve' : 'Send Request'}</Button>
         </View>
       )}>
       {!!err && <Text style={{ color: COLORS.danger, marginBottom: 8 }}>{err}</Text>}
-      <FormField label={rej ? 'Reason for rejecting *' : 'Reason for re-edit *'} value={remark} onChangeText={setRemark} multiline maxLength={500} />
+     {app && <Text style={{ marginBottom: 12, color: COLORS.text }}>Are you sure you want to approve {ask?.no}?</Text>}
+{!app && <FormField label={rej ? 'Reason for rejecting *' : 'Reason for re-edit *'} value={remark} onChangeText={setRemark} multiline maxLength={500} />}
     </ModalShell>
   );
 }
