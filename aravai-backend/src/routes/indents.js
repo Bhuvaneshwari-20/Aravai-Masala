@@ -1,7 +1,7 @@
 const router = require('express').Router();
 const c = require('../controllers/indentController');
 const { authenticate, authorize } = require('../middleware/auth');
-
+const requireApprover = require('../middleware/requireApprover');
 // module 'purchase' = the Purchase menu: Admin view + create + edit (cancel), Manager view + approve
 router.use(authenticate);
 router.get('/', authorize('purchase', 'view'), c.list);

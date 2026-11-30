@@ -4,10 +4,11 @@ const AppError = require('../utils/AppError');
 const { audit } = require('../utils/audit');
 const { SUPER, ADMIN, FULL_ACCESS } = require('../utils/roles');
 const userPerms = require('../utils/userPermissions');
+const approvals = require('../utils/approvalAssignments');
 
 // Who creates whom:  Super Admin -> any role he picks (default Admin),   Admin -> User (staff)
 const CREATES = { [SUPER]: ADMIN, [ADMIN]: 'User' };
-const COLS = 'u.id, u.full_name, u.username, u.is_active, u.created_at, u.role_id, r.role_name';
+const COLS = 'u.id, u.full_name, u.username, u.is_active, u.created_at, u.role_id, u.last_login_at, r.role_name';
 
 const roleId = async (name) => {
   const [[r]] = await pool.query('SELECT id FROM roles WHERE role_name = ?', [name]);
@@ -28,8 +29,19 @@ async function listRows(actor) {
 }
 async function list(actor) {
   const rows = await listRows(actor);
-  const n = await userPerms.countsFor(rows.map((r) => r.id));
-  return rows.map((r) => ({ ...r, access_menus: n[r.id] || 0, has_explicit: !!n[r.id] }));
+  const ids = rows.map((r) => r.id);
+  const steps = await approvals.stepsByUser(ids);
+  const out = [];
+  for (const r of rows) {
+    const eff = await userPerms.effective(r.id, r.role_id, r.role_name);
+    out.push({
+      ...r,
+      has_explicit: eff.explicit,
+      menus: Object.keys(eff.permissions).filter((m) => eff.permissions[m].view),
+      approver_steps: steps[r.id] || [],
+    });
+  }
+  return out;
 }
 
 async function summary(actor) {
@@ -141,4 +153,29 @@ async function remove(actor, id, ip) {
   return { message: 'Deleted' };
 }
 
-module.exports = { list, summary, staffRoles, rolePermissions, create, update, setActive, permissionsOf, remove };
+async function approvalsOverview(actor) {
+  if (actor.role_name !== SUPER) throw new AppError('Only the Super Admin can manage approvals', 403);
+  const steps = await approvals.overview();
+  const [users] = await pool.query(
+    `SELECT u.id, u.full_name, u.username, r.role_name
+       FROM users u JOIN roles r ON r.id = u.role_id
+      WHERE r.role_name <> ? AND u.is_active = 1
+      ORDER BY u.full_name`, [SUPER]);
+  return { steps, users };
+}
+
+async function setApprovers(actor, stepKey, userIds, ip) {
+  if (actor.role_name !== SUPER) throw new AppError('Only the Super Admin can manage approvals', 403);
+  const ids = [...new Set((Array.isArray(userIds) ? userIds : []).map(Number).filter(Boolean))];
+  if (ids.length) {
+    const [ok] = await pool.query(
+      `SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id
+        WHERE u.id IN (?) AND u.is_active = 1 AND r.role_name <> ?`, [ids, SUPER]);
+    if (ok.length !== ids.length) throw new AppError('Choose only active users (not the Super Admin)');
+  }
+  await approvals.save(stepKey, ids);
+  await audit({ userId: actor.id, action: 'UPDATE', table: 'approval_assignments', recordId: stepKey, newValues: { user_ids: ids }, ip });
+  return { message: 'Saved' };
+}
+
+module.exports = { list, summary, staffRoles, rolePermissions, create, update, setActive, permissionsOf, remove ,approvalsOverview, setApprovers};

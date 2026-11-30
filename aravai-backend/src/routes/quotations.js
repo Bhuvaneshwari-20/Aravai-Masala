@@ -1,7 +1,7 @@
 const router = require('express').Router();
 const c = require('../controllers/quotationController');
 const { authenticate, authorize } = require('../middleware/auth');
-
+const requireApprover = require('../middleware/requireApprover');
 // Purchase Department: view / create / edit.  Manager: view / approve.  Super Admin: everything (decided by role).
 // Admin is refused ('quotation' is not in ADMIN_ACCESS).
 router.use(authenticate);
@@ -15,7 +15,7 @@ router.post('/:id/cancel', authorize('quotation', 'edit'), c.cancel);
 const managerOnly = (req, res, next) =>
   req.user.role_name === 'Manager' ? next() : res.status(403).json({ success: false, message: 'Only the Manager can approve or reject quotations' });
 
-router.post('/:id/approve', authorize('quotation', 'approve'), managerOnly, c.approve);
-router.post('/:id/reject',  authorize('quotation', 'approve'), managerOnly, c.reject);
-router.post('/:id/resend-email', authorize('quotation', 'approve'), managerOnly, c.resendEmail);
+router.post('/:id/approve',      authorize('quotation', 'view'), requireApprover('quotation'), c.approve);
+router.post('/:id/reject',       authorize('quotation', 'view'), requireApprover('quotation'), c.reject);
+router.post('/:id/resend-email', authorize('quotation', 'view'), requireApprover('quotation'), c.resendEmail);
 module.exports = router;

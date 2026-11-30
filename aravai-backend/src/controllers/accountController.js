@@ -10,3 +10,5 @@ exports.setActive = wrap((req) => svc.setActive(req.user, req.params.id, req.bod
 exports.rolePermissions = wrap(() => svc.rolePermissions());
 exports.permissions = wrap((req) => svc.permissionsOf(req.user, req.params.id));
 exports.remove = wrap((req) => svc.remove(req.user, req.params.id, req.ip));
+exports.approvals = wrap((req) => svc.approvalsOverview(req.user));
+exports.setApprovers = wrap((req) => svc.setApprovers(req.user, req.params.key, req.body.user_ids, req.ip));

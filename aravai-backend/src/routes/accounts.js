@@ -15,5 +15,7 @@ router.get('/roles/permissions', allowRoles(SUPER), c.rolePermissions);   // mus
 router.get('/:id/permissions', allowRoles(SUPER), c.permissions);          // saved (or role-default) permissions of one user
 router.put('/:id', c.update);
 router.patch('/:id/active', c.setActive);
-router.delete('/:id', allowRoles(SUPER), c.remove);                        // Super Admin only
+router.delete('/:id', allowRoles(SUPER), c.remove);  
+router.get('/approvals', allowRoles(SUPER), c.approvals);
+router.put('/approvals/:key', allowRoles(SUPER), c.setApprovers);                      // Super Admin only
 module.exports = router;

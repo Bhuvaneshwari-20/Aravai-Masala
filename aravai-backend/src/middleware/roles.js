@@ -19,8 +19,19 @@ const ADMIN_ACCESS = {
   reports: '*',
   batching: ['view'],
   weighing_review: ['view'],
-};
 
+  // Purchase + Sales: everything except 'approve' (approval comes only from approval_assignments)
+  purchase:        ['view', 'create', 'edit', 'delete', 'history', 'review', 'remark'],
+  quotation:       ['view', 'create', 'edit', 'delete', 'history', 'review', 'remark'],
+  po:              ['view', 'create', 'edit', 'delete', 'history', 'review', 'remark'],
+  grn:             ['view', 'create', 'edit', 'delete', 'history'],
+  sales_dashboard: ['view'],
+  sales_entry:     ['view', 'create', 'edit', 'delete', 'history'],
+  sales_delivery:  ['view', 'create', 'edit', 'delete', 'history'],
+  sales_history:   ['view', 'history'],
+  sales_return:    ['view', 'create', 'edit', 'delete', 'history'],
+  sales_report:    ['view'],
+};
 const adminAllows = (module, action) => {
   const a = ADMIN_ACCESS[module];
   return a === '*' || (Array.isArray(a) && a.includes(action));
