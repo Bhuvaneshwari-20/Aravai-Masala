@@ -33,12 +33,12 @@ async function reminders() {
   const window = STAGES.length ? STAGES[0] * 60 : 0;
   const [rows] = await pool.query(
     `SELECT s.id, s.batch_id, s.process_type, s.started_by, TIMESTAMPDIFF(SECOND, NOW(), s.expected_end) AS remaining_sec,UNIX_TIMESTAMP(s.start_time) AS start_ts,
-            mt.material_name, mc.machine_name, b.batch_no
+            COALESCE((SELECT GROUP_CONCAT(m2.material_name ORDER BY x.id SEPARATOR ' + ') FROM process_sessions x JOIN materials m2 ON m2.id = x.material_id WHERE x.group_id = s.group_id), mt.material_name) AS material_name, mc.machine_name, b.batch_no
        FROM process_sessions s
        JOIN materials mt ON mt.id = s.material_id
        JOIN machine_master mc ON mc.id = s.machine_id
        JOIN batch_master b ON b.id = s.batch_id
-      WHERE s.status = 'RUNNING' AND b.status <> 'CANCELLED'
+      WHERE s.status = 'RUNNING' AND b.status <> 'CANCELLED' AND (s.group_id IS NULL OR s.group_lead = 1)
         AND TIMESTAMPDIFF(SECOND, NOW(), s.expected_end) <= ?`, [window]);
   for (const r of rows) {
     const label = LABEL[r.process_type];
@@ -65,13 +65,13 @@ async function reminders() {
 
 async function completions() {
   const [rows] = await pool.query(
-    `SELECT s.id, s.batch_id, s.process_type, s.started_by, s.completed_by, s.output_weight, s.actual_minutes,UNIX_TIMESTAMP(s.start_time) AS start_ts,
-            mt.material_name, mc.machine_name, b.batch_no
+    `SELECT s.id, s.batch_id, s.process_type, s.started_by, s.completed_by, COALESCE((SELECT SUM(y.output_weight) FROM process_sessions y WHERE y.group_id = s.group_id), s.output_weight) AS output_weight, s.actual_minutes,UNIX_TIMESTAMP(s.start_time) AS start_ts,
+            COALESCE((SELECT GROUP_CONCAT(m2.material_name ORDER BY x.id SEPARATOR ' + ') FROM process_sessions x JOIN materials m2 ON m2.id = x.material_id WHERE x.group_id = s.group_id), mt.material_name) AS material_name, mc.machine_name, b.batch_no
        FROM process_sessions s
        JOIN materials mt ON mt.id = s.material_id
        JOIN machine_master mc ON mc.id = s.machine_id
        JOIN batch_master b ON b.id = s.batch_id
-      WHERE s.status = 'COMPLETED' AND s.actual_end >= NOW() - INTERVAL 15 MINUTE`);
+      WHERE s.status = 'COMPLETED' AND s.actual_end >= NOW() - INTERVAL 15 MINUTE AND (s.group_id IS NULL OR s.group_lead = 1)`);
   for (const r of rows) {
     const label = LABEL[r.process_type];
     if (!label) continue;
