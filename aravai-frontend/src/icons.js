@@ -36,7 +36,9 @@ export const ICON = {
   "materials": "package-variant",
   "low": "alert-circle",
   "vendors": "store",
-   "quotation": "file-document-edit-outline"
+   "quotation": "file-document-edit-outline",
+     "po": "cart-arrow-down",
+
 };
 
 // darker spice shades for icons on tinted tiles
