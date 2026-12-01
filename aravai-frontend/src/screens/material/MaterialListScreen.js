@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, FlatList, RefreshControl, Pressable, StyleSheet } from 'react-native';
+import { View, FlatList, RefreshControl, Pressable, StyleSheet, Platform } from 'react-native';
 import { Text, ActivityIndicator } from 'react-native-paper';
 import { MaterialCommunityIcons as MCI } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
@@ -75,12 +75,13 @@ function MaterialCard({ item, index, onEdit, onDelete }) {
 }
 
 // ---------- desktop table ----------
-const COL = { idx: { width: 44 }, name: { flex: 3 }, code: { flex: 1.3 }, stock: { flex: 1.3 }, unit: { flex: 0.9 }, status: { flex: 1.3 }, actions: { width: 100, alignItems: 'flex-end' } };
+const SCROLLBAR = Platform.OS === 'web' ? 15 : 0;   // the list below has a scrollbar, the header does not
+const COL = { idx: { width: 60 }, name: { flex: 3 }, code: { flex: 1.3 }, stock: { flex: 1.3 }, unit: { flex: 0.9 }, status: { flex: 1.3 }, actions: { width: 100, alignItems: 'flex-end' } };
 
 function TableHead() {
   return (
-    <View style={[t.row, t.head]}>
-      <Text style={[t.th, COL.idx]}>#</Text>
+    <View style={[t.row, t.head, { paddingRight: 18 + SCROLLBAR }]}>
+      <Text style={[t.th, COL.idx]} numberOfLines={1}>S.No</Text>
       <Text style={[t.th, COL.name]}>Material Name</Text>
       <Text style={[t.th, COL.code]}>Code</Text>
       <Text style={[t.th, COL.stock]}>Stock</Text>
