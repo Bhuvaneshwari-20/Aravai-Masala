@@ -7,6 +7,7 @@ const { FULL_ACCESS, SUPER } = require('../utils/roles');
 const userPerms = require('../utils/userPermissions');
 const menuAccess = require('../utils/userMenuAccess');
 const bcrypt = require('bcryptjs');
+const approvals = require('../utils/approvalAssignments');
 
 async function login(username, password, ip) {
   if (!username || !password) {
@@ -74,22 +75,22 @@ async function profile(userId) {
    const explicit = u.role_name === SUPER
   ? null
   : await userPerms.forProfile(u.id);
-
+ const approval_steps = await approvals.stepKeysFor({ id: u.id, role_name: u.role_name });
 if (explicit) {
   return {
     ...u,
     explicit: true,
-    permissions: explicit
+    permissions: explicit,
+     approval_steps
   };
 }
 
 return {
-  ...u,
-  explicit: false,
-  permissions: FULL_ACCESS.includes(u.role_name)
-    ? 'ALL'
-    : await menuAccess.apply(u.id, perms)
-};
+    ...u,
+    explicit: false,
+    permissions: FULL_ACCESS.includes(u.role_name) ? 'ALL' : await menuAccess.apply(u.id, perms),
+    approval_steps,
+  };
 }
 
 async function createUser(data, actorId, ip) {

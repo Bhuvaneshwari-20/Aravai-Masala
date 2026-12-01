@@ -39,10 +39,6 @@ async function decide(user, module, action) {
 
 // THE server-side permission check (used by authorize / authorizeAny)
 async function check(user, module, action) {
-
-    if (user.role_name === 'Manager') {
-    return (module === 'purchase' || module === 'quotation') && ['view', 'approve'].includes(action);
-  }
   if (user.role_name === SUPER) return true;
   const ex = await decide(user, module, action);
   if (ex !== null) return ex;

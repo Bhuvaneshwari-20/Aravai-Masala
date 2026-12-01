@@ -48,6 +48,13 @@ async function stepsByUser(ids) {
   });
   return out;
 }
+async function stepKeysFor(user) {
+  if (user.role_name === SUPER) return ['*'];
+  const [rows] = await pool.query('SELECT step_key FROM approval_assignments WHERE user_id = ?', [user.id]);
+  return rows.map((r) => r.step_key);
+}
 
-module.exports = { overview, save, canApprove, stepsByUser };
+module.exports = { overview, save, canApprove, stepsByUser, stepKeysFor };
+
+
 

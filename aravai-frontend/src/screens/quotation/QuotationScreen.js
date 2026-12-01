@@ -655,10 +655,10 @@ function SavedList({ search, tick, initialStatus, canApprove, canEdit, onChanged
 
 /* ================================================================ screen */
 export default function QuotationScreen() {
-  const { can, user } = useAuth();
-  const canCreate = can('quotation', 'create');
-  const canApprove = can('quotation', 'approve') && user.role_name === 'Manager';
-  const canEdit = can('quotation', 'edit');
+const { can, canApprove: canApproveStep } = useAuth();
+const canCreate = can('quotation', 'create');
+const canApprove = canApproveStep('quotation');
+const canEdit = can('quotation', 'edit');
   const [tab, setTab] = useState(canCreate ? 'new' : 'saved');
   const [editing, setEditing] = useState(null);          // a rejected quotation being corrected
   const [search, setSearch] = useState('');
