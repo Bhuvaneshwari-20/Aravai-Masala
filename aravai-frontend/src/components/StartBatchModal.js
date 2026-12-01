@@ -15,6 +15,7 @@ import RoastPlanSection, { cleanPairs, pairError, suggestPairs } from './RoastPl
 import { ErrorBox, InfoBox, ModalFooter } from './FormBits';
 import { COLORS, fmt } from '../theme';
 import { REQUIRE_WEIGHT_PHOTO } from '../config';
+import { toProduce, packsKg } from '../salesRequirements';
 
 const r3 = (n) => Math.round(n * 1000) / 1000;
 const lineQty = (b, w) => (Number(b) || 0) * (Number(w) || 0);
@@ -189,7 +190,8 @@ const fetchRecipe = async (productId) => {
 // New batch (follows the Aravai batching sheet): date, product -> its recipe materials -> bags / weight / weighed qty
 // for each -> save.  Saving closes BATCHING; the batch continues at FILTERING and/or ROASTING.
 // Which materials need Filtering is read from the recipe (Recipe Management); it is not asked here.
-export default function StartBatchModal({ visible, onDismiss, onSaved }) {
+// requirement (optional) = a sales production requirement: the product is fixed and the batch covers only the packs typed below (partial production allowed).
+export default function StartBatchModal({ visible, onDismiss, onSaved, requirement }) {
   const { isWide } = useLayout();
   const products = useOptions('/products', { active: 'true' }, (p) => ({ value: p.id, label: p.product_name }), visible);
   // any active weighing machine can be chosen, also one that was used for an earlier batch (no "in use" lock)
@@ -204,6 +206,7 @@ export default function StartBatchModal({ visible, onDismiss, onSaved }) {
   const [photos, setPhotos] = useState({}); // material_id -> { imageId, passed, status } weighing machine photo check
   const [panels, setPanels] = useState({}); // material_id -> 'open' | 'closed' (undefined = photo panel never opened)
   const [errors, setErrors] = useState({});
+  const [packs, setPacks] = useState('');   // packs of the sales requirement this batch is for
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false); // double-tap guard: a second Save press while the first request runs must not create a second batch (stock would be deducted twice)
   const [err, setErr] = useState('');
@@ -214,7 +217,7 @@ export default function StartBatchModal({ visible, onDismiss, onSaved }) {
   useEffect(() => {
     if (visible) {
       setAddOpen(false);
-      setDate(today()); setProductId(null); setRecipe(null); setRows({}); setPhotos({}); setPanels({}); setErrors({}); setErr(''); setSaving(false); savingRef.current = false;
+      setDate(today()); setProductId(requirement ? requirement.product_id : null); setPacks(requirement ? String(toProduce(requirement)) : ''); setRecipe(null); setRows({}); setPhotos({}); setPanels({}); setErrors({}); setErr(''); setSaving(false); savingRef.current = false;
       setMachineId(null); setRemoved({}); setProcessMode('SEQUENTIAL'); setPairs([]);
     }
   }, [visible]); // eslint-disable-line
@@ -318,6 +321,11 @@ export default function StartBatchModal({ visible, onDismiss, onSaved }) {
     const e = {};
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) e.date = 'Use YYYY-MM-DD';
     if (!productId) e.product = 'Select the product';
+    const reqPacks = requirement ? Math.floor(Number(packs) || 0) : 0;
+    if (requirement) {
+      if (!(reqPacks >= 1)) e.packs = 'Enter the packs to produce';
+      else if (reqPacks > toProduce(requirement)) e.packs = `Only ${fmt(toProduce(requirement))} packs still need production`;
+    }
     if (!machineId) e.machine = 'Select the weighing machine';
     if (recipe) {
       if (!active.length) e.total = 'A batch needs at least one material';
@@ -353,6 +361,7 @@ export default function StartBatchModal({ visible, onDismiss, onSaved }) {
     try {
       const r = await api.post('/batches', { product_id: productId, recipe_id: recipe.id, production_date: date, weighing_machine_id: machineId,
         roasting_mode: finalMode, process_mode: needsFiltering ? processMode : 'SEQUENTIAL', roast_pairs: cleanPairs(pairs),
+        ...(requirement ? { sales_requirement_id: requirement.id, packing_rate_id: requirement.packing_rate_id, planned_packs: reqPacks } : {}),
         ingredients: active.map((i) => {
           const x = rows[i.material_id] || {};
           const multi = (x.extra || []).length > 0;
@@ -374,9 +383,16 @@ export default function StartBatchModal({ visible, onDismiss, onSaved }) {
       <View>
         <FormRow>
           <FormField label="Date (YYYY-MM-DD) *" value={date} onChangeText={setDate} error={errors.date} maxLength={10} />
-          <SelectField label="Product *" value={productId} options={products} onChange={setProductId} error={errors.product} />
+          <SelectField label="Product *" value={productId} options={products} onChange={setProductId} error={errors.product} disabled={!!requirement} />
           <SelectField label="Weighing machine *" value={machineId} options={machines} onChange={setMachineId} error={errors.machine} />
         </FormRow>
+        {!!requirement && (
+          <View style={{ marginBottom: 6 }}>
+            <InfoBox text={`Sales requirement: ${requirement.product_name} ${requirement.packing_size_label}. Sales ${fmt(requirement.required_packs)} · stock ${fmt(requirement.available_stock)} · production required ${fmt(toProduce(requirement))} packs (≈ ${fmt(packsKg(requirement, toProduce(requirement)))} kg of finished powder). Produce less now to split it into several batches.`} />
+            <FormField label="Packs to produce in this batch *" digits value={packs} onChangeText={setPacks} error={errors.packs}
+              hint={Number(packs) > 0 ? `≈ ${fmt(packsKg(requirement, Math.floor(Number(packs))))} kg` : undefined} />
+          </View>
+        )}
         {loadingRecipe && (
           <View style={{ alignItems: 'center', margin: 16 }}>
             <ActivityIndicator color={COLORS.primary} />

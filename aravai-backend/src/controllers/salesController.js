@@ -3,10 +3,11 @@ const returns = require('../services/salesReturnService');
 const reports = require('../services/salesReportService');
 const compat = require('../services/salesCompatService');
 const deliveries = require('../services/salesDeliveryService');
+const reqs = require('../services/salesRequirementService');
 const wrap = require('../utils/asyncWrap');
 
 // dashboard + reports
-exports.dashboard = wrap(() => reports.dashboard());
+exports.dashboard = wrap((req) => reports.dashboard(req.query));
 exports.stockSummary = wrap((req) => reports.stockSummary(req.query));
 
 // deliveries / dispatch
@@ -24,6 +25,9 @@ exports.monthlyCsv = async (req, res, next) => {
     res.send(csv);
   } catch (e) { next(e); }
 };
+
+// sales packing requirements waiting for production (Batching + Packing screens)
+exports.productionRequirements = wrap((req) => reqs.list(req.query));
 
 // lookups, customers / agencies
 exports.lookups = wrap(() => compat.lookups());

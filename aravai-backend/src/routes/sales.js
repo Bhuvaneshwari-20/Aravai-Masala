@@ -1,6 +1,16 @@
 const router = require('express').Router();
 const c = require('../controllers/salesController');
 const { authenticate, authorize } = require('../middleware/auth');
+const perms = require('../utils/userPermissions');
+const AppError = require('../utils/AppError');
+
+// Sales, Batching and Packing screens all read the production requirements
+const anyView = (...mods) => async (req, res, next) => {
+  try {
+    for (const m of mods) if (await perms.check(req.user, m, 'view')) return next();
+    throw new AppError('You do not have permission for this action', 403);
+  } catch (e) { next(e); }
+};
 
 // permission module: 'sales'  (view = see screens, create = new sale / return / customer, edit = edit customer / settle return, delete = cancel sale)
 
@@ -13,6 +23,7 @@ router.use(authenticate);
 
 router.get('/lookups', authorize('sales', 'view'), c.lookups);
 router.get('/next-invoice-no', authorize('sales', 'view'), c.nextInvoiceNo);
+router.get('/production-requirements', anyView('sales', 'batching', 'packing'), c.productionRequirements);
 router.get('/dashboard', authorize('sales', 'view'), c.dashboard);
 router.get('/reports/monthly', authorize('sales', 'view'), c.monthlyReport);
 router.get('/reports/monthly.csv', authorize('sales', 'view'), c.monthlyCsv);

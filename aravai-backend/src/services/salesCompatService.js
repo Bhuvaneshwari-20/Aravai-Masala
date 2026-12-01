@@ -8,6 +8,7 @@ const sales = require('./salesService');
 const returns = require('./salesReturnService');
 const { r2 } = require('../utils/salesStock');
 const deliveries = require('./salesDeliveryService');
+const reqs = require('./salesRequirementService');
 
 const n = (x) => Number(x) || 0;
 const toServiceCondition = (c) => { const u = String(c || 'RESALABLE').toUpperCase(); return u === 'RESALABLE' ? 'RESALEABLE' : u; };
@@ -25,6 +26,7 @@ async function lookups() {
 function createSale(body, userId, ip) {
   return sales.createInvoice({
     invoice_no: body.invoice_no, invoice_date: body.sale_date, customer_id: body.customer_id, payment_mode: body.payment_mode, remarks: body.notes,
+    requirements: body.requirements,   // product + pack size + required packs -> Batching
     items: (Array.isArray(body.items) ? body.items : []).map((i) => ({ packing_rate_id: i && i.packing_rate_id, qty: i && (i.quantity ?? i.qty), rate: i && i.rate })),
   }, userId, ip);
 }
@@ -100,6 +102,7 @@ async function getSale(id) {
     gross_amount: n(inv.total_amount), returned_amount: n(inv.refunded_amount), net_amount: n(inv.net_amount),
     cost_amount: cost, profit: cost === null ? null : r2(n(inv.net_amount) - cost),
     deliveries: await deliveries.forInvoice(inv.id),
+    production_requirements: await reqs.forInvoice(inv.id),
     delivery_status: inv.status === 'CANCELLED' ? null : ((await deliveries.statusForInvoices([inv.id])).get(inv.id) || {}).status || 'PENDING',
     returns: inv.returns.map((r) => ({ ...r, total_packs: n(r.total_qty), status: r.settlement_status, return_type: r.resolution })),
     stock_moves: moves,

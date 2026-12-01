@@ -1,5 +1,5 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { View, FlatList, Pressable, RefreshControl, StyleSheet, Alert, Platform } from 'react-native';
+import { View, FlatList, Pressable, RefreshControl, StyleSheet, Alert, Platform, ScrollView } from 'react-native';
 import { Text, ActivityIndicator } from 'react-native-paper';
 import { MaterialCommunityIcons as MCI } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
@@ -18,6 +18,7 @@ import LoadingView from '../../components/LoadingView';
 import EmptyView from '../../components/EmptyView';
 import Badge from '../../components/Badge';
 import InfoCard, { CardList, InfoLine, ChevronDot, toneOf, useCardCols } from '../../components/InfoCard';
+import { fetchRequirements, toProduce, pendingPack, pct, packsKg } from '../../salesRequirements';
 import { COLORS, SHADOW, fmt } from '../../theme';
 
 export const STATUS = {
@@ -95,6 +96,45 @@ function TableRow({ item, index, onOpen, onDelete }) {
   );
 }
 
+// ---------- sales production requirements (only the shortage, never the whole sales quantity) ----------
+function Bar({ label, done, total, color }) {
+  return (
+    <View style={{ marginTop: 6 }}>
+      <View style={q.barHead}><Text style={q.barLabel}>{label}</Text><Text style={q.barVal}>{fmt(done)} / {fmt(total)} packs</Text></View>
+      <View style={q.track}><View style={[q.fill, { width: `${pct(done, total)}%`, backgroundColor: color }]} /></View>
+    </View>
+  );
+}
+
+function RequirementCard({ r, canStart, busy, onStart }) {
+  const left = toProduce(r);
+  return (
+    <View style={[q.card, { borderColor: left > 0 ? COLORS.warn : COLORS.ok }]}>
+      <View style={q.top}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={q.name} numberOfLines={1}>{r.product_name} · {r.packing_size_label}</Text>
+          <Text style={q.sub} numberOfLines={1}>{r.invoice_no ? `Invoice ${r.invoice_no}` : 'Sales order'}{r.customer_name ? ` · ${r.customer_name}` : ''}</Text>
+        </View>
+        <Badge tone={left > 0 ? 'warn' : 'ok'} text={left > 0 ? 'SHORTAGE' : 'IN PRODUCTION'} />
+      </View>
+      <View style={q.stats}>
+        <View style={q.stat}><Text style={q.sl}>SALES QTY</Text><Text style={q.sv}>{fmt(r.required_packs)}</Text></View>
+        <View style={q.stat}><Text style={q.sl}>AVAILABLE STOCK</Text><Text style={q.sv}>{fmt(r.available_stock)}</Text></View>
+        <View style={q.stat}><Text style={q.sl}>PRODUCTION REQUIRED</Text><Text style={[q.sv, { color: left > 0 ? COLORS.warn : COLORS.ok }]}>{fmt(left)}</Text></View>
+      </View>
+      <Bar label="Production" done={r.batched_packs} total={r.shortage_packs} color={COLORS.primary} />
+      <Bar label="Packing" done={r.packed_packs} total={r.shortage_packs} color={COLORS.ok} />
+      {pendingPack(r) > 0 && <Text style={q.note}>{fmt(pendingPack(r))} packs produced in batches are waiting to be packed (Packing page).</Text>}
+      {left > 0 && canStart && (
+        <Pressable onPress={onStart} disabled={busy} accessibilityRole="button" style={[q.btn, busy && { opacity: 0.5 }]}>
+          <MCI name="play-circle-outline" size={18} color="#fff" />
+          <Text style={q.btnText}>{`Start production · ${fmt(left)} packs (≈ ${fmt(packsKg(r, left))} kg)`}</Text>
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
 export default function BatchListScreen({ navigation }) {
   const { can } = useAuth();
   const { toast } = useUi();
@@ -104,12 +144,18 @@ export default function BatchListScreen({ navigation }) {
   const [showStart, setShowStart] = useState(false);
   const [active, setActive] = useState(null);
   const [counts, setCounts] = useState({});
+  const [reqs, setReqs] = useState(null);          // sales requirements with a production shortage (null = loading)
+  const [reqErr, setReqErr] = useState('');
+  const [startReq, setStartReq] = useState(null);   // requirement the New Batch popup is opened for
   const dSearch = useDebounce(search, 400);
   const list = usePagedList('/batches', { search: dSearch || undefined });
   const canDelete = can('batching', 'delete');
 
   const loadActive = useCallback(async () => {
     try { setActive((await api.get('/batches/active')).data.data); } catch (e) { /* banner is optional */ }
+  }, []);
+  const loadReqs = useCallback(async () => {
+    try { setReqs(await fetchRequirements()); setReqErr(''); } catch (e) { setReqErr(errMsg(e)); setReqs((p) => p || []); }
   }, []);
   const loadCounts = useCallback(() => {
     Promise.allSettled([count({}), count({ status: 'IN_PROGRESS' }), count({ status: 'COMPLETED' }), count({ status: 'ON_HOLD' }), count({ status: 'OPEN' })]).then((r) => {
@@ -120,10 +166,10 @@ export default function BatchListScreen({ navigation }) {
 
   const first = useRef(true);
   useFocusEffect(useCallback(() => {
-    loadActive(); loadCounts();
+    loadActive(); loadCounts(); loadReqs();
     if (first.current) { first.current = false; return; }
     list.silentReload();
-  }, [list.silentReload, loadActive, loadCounts]));
+  }, [list.silentReload, loadActive, loadCounts, loadReqs]));
 
   const open = (item) => navigation.navigate('BatchDetail', { id: item.id });
 
@@ -136,7 +182,7 @@ export default function BatchListScreen({ navigation }) {
     try {
       await api.delete(`/batches/${item.id}`);
       toast(`Batch ${item.batch_no} deleted`);
-      list.reload(); loadActive(); loadCounts();
+      list.reload(); loadActive(); loadCounts(); loadReqs();
     } catch (e) { toast(errMsg(e)); }
     deletingRef.current = false;
   };
@@ -170,6 +216,19 @@ export default function BatchListScreen({ navigation }) {
           </PressableScale>
         </Container>
       )}
+
+      {!!reqs && reqs.length > 0 && (
+        <Container>
+          <View style={[q.wrap, { marginHorizontal: pad }]}>
+            <Text style={q.title}>Sales production requirements ({reqs.length})</Text>
+            <Text style={q.hint}>Only the shortage after finished goods stock is shown.</Text>
+            <ScrollView style={{ maxHeight: isPhone ? 300 : 280 }} nestedScrollEnabled showsVerticalScrollIndicator={false}>
+              {reqs.map((r) => <RequirementCard key={r.id} r={r} canStart={can('batching', 'create')} busy={!!startReq || showStart} onStart={() => setStartReq(r)} />)}
+            </ScrollView>
+          </View>
+        </Container>
+      )}
+      {!!reqErr && !reqs?.length && <Container><Text style={q.errText}>{`Sales requirements could not be loaded: ${reqErr}`}</Text></Container>}
 
       <Container fill>
         {list.loading ? <LoadingView /> : list.error && !list.items.length ? <EmptyView error={list.error} onRetry={list.reload} /> : isWide ? (
@@ -207,8 +266,8 @@ export default function BatchListScreen({ navigation }) {
         )}
       </Container>
 
-      <StartBatchModal visible={showStart} onDismiss={() => setShowStart(false)}
-        onSaved={(b) => { setShowStart(false); list.reload(); loadActive(); loadCounts(); toast(`Batch ${b.batch_no} saved - next: ${stageText(b)}`); }} />
+      <StartBatchModal visible={showStart || !!startReq} requirement={startReq} onDismiss={() => { setShowStart(false); setStartReq(null); }}
+        onSaved={(b) => { setShowStart(false); setStartReq(null); list.reload(); loadActive(); loadCounts(); loadReqs(); toast(`Batch ${b.batch_no} saved - next: ${stageText(b)}`); }} />
     </View>
   );
 }
@@ -221,6 +280,29 @@ const s = StyleSheet.create({
   bannerTitle: { color: '#fff', fontSize: 16, fontWeight: '900' },
   bannerSub: { color: '#FFD9A0', fontWeight: '700', marginTop: 3 },
   bannerHint: { color: 'rgba(255,255,255,0.7)', fontSize: 12, marginTop: 4 },
+});
+
+const q = StyleSheet.create({
+  wrap: { backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: COLORS.border, padding: 12, marginTop: 8 },
+  title: { fontSize: 15, fontWeight: '900', color: COLORS.text },
+  hint: { fontSize: 12, fontWeight: '600', color: COLORS.grey, marginBottom: 8 },
+  errText: { color: COLORS.danger, fontWeight: '700', fontSize: 12.5, marginHorizontal: 16, marginTop: 8 },
+  card: { borderWidth: 1.5, borderRadius: 12, padding: 12, marginBottom: 8, backgroundColor: '#FFFDFB' },
+  top: { flexDirection: 'row', alignItems: 'center' },
+  name: { fontSize: 15, fontWeight: '800', color: COLORS.text },
+  sub: { fontSize: 12, fontWeight: '600', color: COLORS.grey, marginTop: 2 },
+  stats: { flexDirection: 'row', marginTop: 10 },
+  stat: { flex: 1, backgroundColor: COLORS.greyBg, borderRadius: 8, paddingVertical: 6, paddingHorizontal: 8, marginRight: 6 },
+  sl: { fontSize: 9.5, fontWeight: '800', letterSpacing: 0.5, color: COLORS.grey },
+  sv: { fontSize: 16, fontWeight: '900', color: COLORS.text, marginTop: 2 },
+  barHead: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 3 },
+  barLabel: { fontSize: 11.5, fontWeight: '800', color: COLORS.textSoft },
+  barVal: { fontSize: 11.5, fontWeight: '700', color: COLORS.grey },
+  track: { height: 7, borderRadius: 4, backgroundColor: COLORS.greyBg, overflow: 'hidden' },
+  fill: { height: 7, borderRadius: 4 },
+  note: { fontSize: 12, fontWeight: '700', color: COLORS.warn, marginTop: 6 },
+  btn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', height: 40, borderRadius: 10, backgroundColor: COLORS.primary, marginTop: 10 },
+  btnText: { color: '#fff', fontWeight: '800', fontSize: 13.5, marginLeft: 6 },
 });
 
 const t = StyleSheet.create({

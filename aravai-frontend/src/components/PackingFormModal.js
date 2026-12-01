@@ -31,7 +31,8 @@ const makePackingCode = (grindDate, packDate, line) => {
   const Label = ({ children, style }) => <Text style={[{ fontSize: 11, fontWeight: '900', letterSpacing: 1.4, color: COLORS.grey, marginBottom: 8 }, style]}>{children}</Text>;
 
 // Packing entry: one run = one pack size from one batch. Accepted packets go into finished goods stock.
-export default function PackingFormModal({ visible, onDismiss, onSaved, initialBatchId }) {
+// links (optional) = sales requirement lines of the opened batch [{ packing_rate_id, planned, packed, pending }]; initialRateId pre-selects the pack size.
+export default function PackingFormModal({ visible, onDismiss, onSaved, initialBatchId, initialRateId, links }) {
     const locked = !!initialBatchId;   // opened from a batch card: that batch is fixed and cannot be changed
     const [lk, setLk] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -46,7 +47,11 @@ export default function PackingFormModal({ visible, onDismiss, onSaved, initialB
     if (!visible) return;
     setF({ ...EMPTY, packing_date: todayStr(),batch_id: initialBatchId || null  }); setErrors({}); setErr(''); setSaving(false); setLoading(true);
     api.get('/packing/lookups')
-      .then((r) => setLk(r.data.data))
+      .then((r) => {
+        setLk(r.data.data);
+        const pre = initialRateId ? (r.data.data.rates || []).find((x) => x.id === initialRateId) : null;
+        if (pre) setF((p) => ({ ...p, packing_rate_id: pre.id, target_weight: String(pre.weight_grams) }));
+      })
       .catch((e) => setErr(errMsg(e)))
       .finally(() => setLoading(false));
   }, [visible]);
@@ -79,6 +84,7 @@ useEffect(() => {
     setF((p) => ({ ...p, packing_rate_id: id, target_weight: r ? String(r.weight_grams) : '' }));
   };
 
+  const link = (links || []).find((l) => l.packing_rate_id === f.packing_rate_id) || null;   // sales requirement of the chosen pack size
   const total = Math.floor(num(f.total_bag_count));
   const rejected = Math.floor(num(f.rejected_bag_count));
   const accepted = Math.max(total - rejected, 0);
@@ -206,6 +212,17 @@ useEffect(() => {
             <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: maxPackets > 0 ? '#E8F0FE' : COLORS.warnBg, borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12, marginBottom: 10 }}>
               <MCI name="lightbulb-on-outline" size={16} color={maxPackets > 0 ? '#1D4ED8' : COLORS.warn} />
               <Text style={{ marginLeft: 8, flex: 1, fontSize: 12.5, fontWeight: '700', color: maxPackets > 0 ? '#1D4ED8' : COLORS.warn }}>{suggestHint}</Text>
+            </View>
+          )}
+          {!!link && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: link.pending > 0 ? COLORS.warnBg : COLORS.okBg, borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12, marginBottom: 10 }}>
+              <Text style={{ flex: 1, fontSize: 12.5, fontWeight: '700', color: link.pending > 0 ? COLORS.warn : COLORS.ok }}>
+                {`Sales requirement: ${fmt(link.packed)} of ${fmt(link.planned)} packs packed · ${link.pending > 0 ? `${fmt(link.pending)} still to pack` : 'fully packed'}`}
+              </Text>
+              {link.pending > 0 && (
+                <Button compact mode="outlined" onPress={() => set('total_bag_count')(String(maxPackets === null ? link.pending : Math.min(link.pending, maxPackets)))}
+                  textColor={COLORS.warn} style={{ borderRadius: 8, borderColor: COLORS.warn }}>Use {fmt(maxPackets === null ? link.pending : Math.min(link.pending, maxPackets))}</Button>
+              )}
             </View>
           )}
           <FormRow>

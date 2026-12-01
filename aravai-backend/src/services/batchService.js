@@ -12,6 +12,7 @@ const machines = require('./machineService');
 const { MACHINE_QR_ENABLED } = require('../utils/featureFlags'); // QR scanning / QR token validation / machine identification: OFF unless MACHINE_QR_ENABLED=true
 const rp = require('../utils/roastPairs');           // saved roasting pairs (validation)
 const ms = require('../utils/materialStages');      // material-level status (Filtering / Roasting) and batch stage sync
+const reqs = require('./salesRequirementService');  // sales production requirements (Sales -> Batching -> Packing)
 
 const r3 = (n) => Math.round(n * 1000) / 1000;
 
@@ -205,7 +206,7 @@ async function setRoastPairs(batchIdRaw, body, user, ip) {
 async function getById(idRaw, db = pool) {
   const id = v.toId(idRaw, 'batch id');
   const b = await loadBatch(db, id);
-  return { ...shape(b), plan: await buildPlan(db, b) };
+  return { ...shape(b), plan: await buildPlan(db, b), sales_requirement: await reqs.forBatch(db, id) };
 }
 
 // The one batch that currently holds the lock (running OR on hold), or null.
@@ -262,6 +263,11 @@ async function start(body, userId, ip) {
   const checkedBy = body.checked_by ? v.toId(body.checked_by, 'checked by') : null;
   if (checkedBy && doneBy === checkedBy) throw new AppError('Checked by must be a different person from Done by');
   const machineId = body.weighing_machine_id ? v.toId(body.weighing_machine_id, 'weighing machine') : null;
+  // Batch made for a sales requirement (optional): it produces `planned_packs` packs of that requirement's pack size (partial production allowed)
+  const reqId = body.sales_requirement_id ? v.toId(body.sales_requirement_id, 'sales requirement') : null;
+  const reqPacks = reqId ? v.intRange(body.planned_packs, 'Packs to produce', 1, 100000000) : null;
+  if (reqId && reqPacks === undefined) throw new AppError('Enter the packs to produce');
+  const reqRateId = reqId && body.packing_rate_id ? v.toId(body.packing_rate_id, 'pack size') : null;
 
   // Filtering per material comes from the recipe (recipe rows are never edited after they are saved, so reading them here is safe).
   const [recFlags] = await pool.query('SELECT material_id, needs_filtering, process_type FROM recipe_details WHERE recipe_id = ?', [recipeId]);
@@ -321,6 +327,8 @@ async function start(body, userId, ip) {
   const nextStage = roastingMode === 'AFTER_FILTERING' ? 'FILTERING' : 'ROASTING';
 
   return withTransaction(async (conn) => {
+    // must be the FIRST statement: the row lock makes two starts for one requirement queue up, so the same packs can never be batched twice
+    const reqRow = reqId ? await reqs.lockRequirement(conn, reqId, { productId, packingRateId: reqRateId }) : null;
     const [prod] = await conn.query('SELECT id, is_active FROM product_master WHERE id = ?', [productId]);
     if (!prod.length) throw new AppError('Product not found', 404);
     if (!prod[0].is_active) throw new AppError('Product is inactive');
@@ -376,6 +384,7 @@ async function start(body, userId, ip) {
        VALUES (?,?,?,?,?,?,?,?,?,'IN_PROGRESS',?,?,NOW(),NULL,?,IF(? IS NULL, NULL, NOW()))`,
       [batchNo, date, productId, recipeId, total, nextStage, needsFiltering ? 1 : 0, roastingMode, processMode, total, userId, machineId, machineId]);
     const id = r.insertId;
+    const salesLink = reqRow ? await reqs.linkBatch(conn, reqRow, { batchId: id, plannedPacks: reqPacks, userId }) : null;   // fails (and rolls the whole batch back) when the packs do not fit
 
     const alerts = [];
     for (const i of items) {
@@ -400,8 +409,8 @@ async function start(body, userId, ip) {
     if (pairsSent) await saveRoastGroups(conn, id, userId);   // group + members saved in the same transaction as the batch
     const created = await getById(id, conn);
     await audit({ userId, action: 'CREATE', table: 'batch_master', recordId: id,
-      newValues: { batch_no: batchNo, product_id: productId, recipe_id: recipeId, total_kg: total, stage: nextStage, roasting_mode: roastingMode,process_mode: processMode, roast_partner_of: Object.fromEntries(partnerCol), needs_filtering: needsFiltering, materials: items, doneBy, checkedBy }, ip }, conn);
-    return { ...created, low_stock_alerts: alerts };
+      newValues: { batch_no: batchNo, product_id: productId, recipe_id: recipeId, total_kg: total, stage: nextStage, roasting_mode: roastingMode,process_mode: processMode, roast_partner_of: Object.fromEntries(partnerCol), needs_filtering: needsFiltering, materials: items, doneBy, checkedBy, sales_requirement: salesLink }, ip }, conn);
+    return { ...created, low_stock_alerts: alerts, sales_requirement: salesLink };
   });
 }
 

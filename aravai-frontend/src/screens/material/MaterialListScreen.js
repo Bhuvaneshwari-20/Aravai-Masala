@@ -237,7 +237,8 @@ export default function MaterialListScreen({ navigation, route }) {
 const s = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: COLORS.bg },
   stats: { flexDirection: 'row', marginTop: 16, marginBottom: 8 },
-  table: { flex: 1, backgroundColor: '#fff', borderRadius: 20, borderWidth: 1, borderColor: COLORS.border, overflow: 'hidden', marginTop: 8, marginBottom: 20 },
+   table: { flex: 1, backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: COLORS.border, overflow: 'hidden', marginTop: 8, marginBottom: 20 },
+
   card: { backgroundColor: '#fff', borderRadius: 20, padding: 14, margin: 7, borderWidth: 1, borderColor: COLORS.border },
   cardTop: { flexDirection: 'row', alignItems: 'center' },
   tile: { width: 50, height: 50, borderRadius: 15, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
@@ -261,9 +262,10 @@ const a = StyleSheet.create({
 
 const t = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 18 },
-  head: { height: 44, backgroundColor: '#FBF8F4', borderBottomWidth: 1, borderBottomColor: COLORS.border },
+ head: { height: 44, backgroundColor: COLORS.surface2, borderBottomWidth: 1, borderBottomColor: COLORS.border },
   body: { minHeight: 68, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: COLORS.line },
-  th: { fontSize: 13, fontWeight: '800', color: COLORS.text, paddingRight: 12 },
+   th: { fontSize: 11, fontWeight: '700', color: COLORS.grey, letterSpacing: 0.8, textTransform: 'uppercase', paddingRight: 12 },
+
   tile: { width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
   name: { fontSize: 15, fontWeight: '800', color: COLORS.text },
   spec: { fontSize: 12, color: COLORS.grey, fontWeight: '500', marginTop: 2 },

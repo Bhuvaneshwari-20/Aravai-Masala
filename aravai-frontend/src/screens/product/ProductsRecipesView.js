@@ -260,25 +260,22 @@ export default function ProductsRecipesView({ mode = 'product' }) {
   return (
     <ScrollView style={{ flex: 1, backgroundColor: COLORS.bg }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: 18, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
       <Container>
-        {/* ---------- hero ---------- */}
-        <LinearGradient colors={GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[s.hero, SHADOW.md]}>
-          <View style={s.heroBlob1} /><View style={s.heroBlob2} />
-          <View style={[s.heroRow, !wide && { flexDirection: 'column', alignItems: 'flex-start' }]}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
-              <View style={s.heroIcon}><MCI name="shaker-outline" size={28} color="#fff" /></View>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={s.heroTitle}>{mode === 'recipe' ? 'Ingredients' : 'Product & MRP'}</Text>
-                <Text style={s.heroSub}>{mode === 'recipe' ? 'Add the raw materials and quantity used to make each product.' : 'Add products with their size and MRP.'}</Text>
-              </View>
-            </View>
-            <View style={[s.heroStats, !wide && { marginTop: 16 }]}>
-              <View style={s.heroStat}><Text style={s.heroNum}>{products.length}</Text><Text style={s.heroLbl}>Products</Text></View>
-              {mode === 'product' && <View style={s.heroStat}><Text style={s.heroNum}>{products.reduce((a, p) => a + (p.packs || []).length, 0)}</Text><Text style={s.heroLbl}>Sizes</Text></View>}
-              {canViewRecipe && <View style={s.heroStat}><Text style={s.heroNum}>{withRecipe}</Text><Text style={s.heroLbl}>With recipe</Text></View>}
-              {canViewRecipe && <View style={s.heroStat}><Text style={s.heroNum}>{products.length - withRecipe}</Text><Text style={s.heroLbl}>Pending</Text></View>}
+        {/* ---------- page header (clean) ---------- */}
+        <View style={[s.pageHead, !wide && { flexDirection: 'column', alignItems: 'flex-start' }]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
+            <View style={s.pageIcon}><MCI name="shaker-outline" size={24} color={COLORS.primary} /></View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={s.pageTitle}>{mode === 'recipe' ? 'Ingredients' : 'Product & MRP'}</Text>
+              <Text style={s.pageSub}>{mode === 'recipe' ? 'Add the raw materials and quantity used to make each product.' : 'Add products with their size and MRP.'}</Text>
             </View>
           </View>
-        </LinearGradient>
+          <View style={[s.statRow, !wide && { marginTop: 14 }]}>
+            <View style={s.statPill}><Text style={s.statNum}>{products.length}</Text><Text style={s.statLbl}>Products</Text></View>
+            {mode === 'product' && <View style={s.statPill}><Text style={s.statNum}>{products.reduce((a, p) => a + (p.packs || []).length, 0)}</Text><Text style={s.statLbl}>Sizes</Text></View>}
+            {canViewRecipe && <View style={s.statPill}><Text style={s.statNum}>{withRecipe}</Text><Text style={s.statLbl}>With recipe</Text></View>}
+            {canViewRecipe && <View style={s.statPill}><Text style={s.statNum}>{products.length - withRecipe}</Text><Text style={s.statLbl}>Pending</Text></View>}
+          </View>
+        </View>
 
         {/* ---------- toolbar : search + add button ---------- */}
         <View style={s.toolbar}>
@@ -531,6 +528,14 @@ const s = StyleSheet.create({
   totalInline: { fontSize: 14, fontWeight: '900', color: COLORS.ok },
   addBox: { backgroundColor: '#FBF8F4', borderRadius: 16, padding: 12, borderWidth: 1, borderColor: COLORS.border, marginTop: 4 },
   table: { borderWidth: 1, borderColor: COLORS.border, borderRadius: 14, overflow: 'hidden' },
+  pageHead: { flexDirection: 'row', alignItems: 'center', marginBottom: 4 },
+  pageIcon: { width: 46, height: 46, borderRadius: 14, backgroundColor: COLORS.primarySoft, borderWidth: 1, borderColor: COLORS.primary100, alignItems: 'center', justifyContent: 'center', marginRight: 14 },
+  pageTitle: { fontSize: 26, fontWeight: '800', color: COLORS.text, letterSpacing: -0.5 },
+  pageSub: { fontSize: 13.5, fontWeight: '500', color: COLORS.grey, marginTop: 1 },
+  statRow: { flexDirection: 'row' },
+  statPill: { alignItems: 'center', minWidth: 78, backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: COLORS.border, paddingVertical: 8, paddingHorizontal: 14, marginLeft: 10 },
+  statNum: { fontSize: 18, fontWeight: '800', color: COLORS.text },
+  statLbl: { fontSize: 11.5, fontWeight: '600', color: COLORS.grey, marginTop: 1 },
   hero: { borderRadius: 26, padding: 24, marginBottom: 6, overflow: 'hidden' },
   heroBlob1: { position: 'absolute', right: -50, top: -70, width: 220, height: 220, borderRadius: 110, backgroundColor: 'rgba(255,255,255,0.08)' },
   heroBlob2: { position: 'absolute', right: 120, bottom: -90, width: 180, height: 180, borderRadius: 90, backgroundColor: 'rgba(255,255,255,0.06)' },
