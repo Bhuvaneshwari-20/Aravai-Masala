@@ -19,17 +19,43 @@ import { COLORS, fmt } from '../../theme';
 
 const HEAD = ['#7F1212', '#B01E1E', '#D1451F'];
 const money = (n) => (Math.round((Number(n) || 0) * 100) / 100).toFixed(2);
-const EMPTY = { unit_price: '', make: '', mrp: '', disc_pct: '', gst_pct: '', warranty: '', remark: '' };
+const EMPTY = { unit_price: '', make: '', disc_pct: '', gst_pct: '', warranty: '', remark: '' };
 const TERM_FLAGS = ['Inclusive of all tax net rate', 'Payment after delivery 15 days', 'Cash Payment after delivery', 'Transport charge extra Rs.1000/-'];
 const GRN = [{ value: 'WITH_GRN', label: 'With GRN' }, { value: 'WITHOUT_GRN', label: 'Without GRN' }];
+const WARRANTY = ['No warranty', '3 months', '6 months', '1 year', '2 years', '3 years', '5 years'];   // edit this list as you like
 const COLS = [
-  { label: 'Material', flex: 2 }, { label: 'Need', flex: 0.8, right: true }, { label: 'Qty', flex: 0.9 }, { label: 'Unit price', flex: 1 }, { label: 'Make', flex: 1 },
-  { label: 'MRP', flex: 0.9 }, { label: 'Disc %', flex: 0.7 }, { label: 'GST %', flex: 0.7 }, { label: 'Total', flex: 1, right: true },
-  { label: 'Net', flex: 1, right: true }, { label: 'Warranty', flex: 0.9 }, { label: 'Remark', flex: 1.3 },
+  { label: 'Material', flex: 2 }, { label: 'Need', flex: 0.9, right: true }, { label: 'Qty', flex: 1 }, { label: 'Unit price', flex: 1 },
+  { label: 'Disc %', flex: 0.7 }, { label: 'GST %', flex: 0.7 }, { label: 'Total', flex: 1, right: true },
+  { label: 'Net', flex: 1, right: true }, { label: 'Warranty', flex: 1.2 }, { label: 'Remark', flex: 1.3 },
 ];
-
 const cell = (c) => ({ flex: c.flex, paddingHorizontal: 4 });
-// SAVED = waiting for the Manager
+const cw = (label) => cell(COLS.find((c) => c.label === label));   // a column by its name, so removing a column never shifts the others
+
+// small dropdown for a table cell (the big SelectField is too tall here)
+function CellSelect({ value, options, onChange, title }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Pressable onPress={() => setOpen(true)} style={s.cellSel}>
+        <Text style={[s.cellSelText, !value && { color: COLORS.grey }]} numberOfLines={1}>{value || '—'}</Text>
+        <MCI name="menu-down" size={18} color={COLORS.grey} />
+      </Pressable>
+      <ModalShell visible={open} onDismiss={() => setOpen(false)} title={title} icon="format-list-bulleted" maxWidth={340} noPad>
+        <View style={{ paddingVertical: 6 }}>
+          {['', ...options].map((o) => {
+            const on = o === (value || '');
+            return (
+              <Pressable key={o || 'none'} onPress={() => { onChange(o); setOpen(false); }} style={[s.cellOpt, on && { backgroundColor: '#FDECEA' }]}>
+                <Text style={[s.cellOptText, on && { color: COLORS.primary, fontWeight: '800' }]}>{o || '— (none)'}</Text>
+                {on && <MCI name="check-circle" size={20} color={COLORS.primary} />}
+              </Pressable>
+            );
+          })}
+        </View>
+      </ModalShell>
+    </>
+  );
+}
 const ST = {
   SAVED: { label: 'Pending approval', fg: '#92600A', bg: '#FEF3C7' },
   APPROVED: { label: 'Approved', fg: '#15803D', bg: '#DCFCE7' },
@@ -71,7 +97,7 @@ const blocksFromQuotation = (ed) => ed.vendors.map((vd) => ({
   key: `e${vd.id}`, vendor_id: vd.vendor_id, delivery_days: String(vd.delivery_days), freight: vd.freight ? String(vd.freight) : '', grn_type: vd.grn_type || 'WITH_GRN',
   removed: {},
   rows: Object.fromEntries(vd.items.map((it) => [it.indent_item_id, {
-    qty: String(it.qty), unit_price: String(it.unit_price), make: it.make || '', mrp: it.mrp ? String(it.mrp) : '', disc_pct: it.disc_pct ? String(it.disc_pct) : '',
+    qty: String(it.qty), unit_price: String(it.unit_price), make: it.make || '', disc_pct: it.disc_pct ? String(it.disc_pct) : '',
     gst_pct: it.gst_pct ? String(it.gst_pct) : '', warranty: it.warranty || '', remark: it.remark || '',
   }])),
 }));
@@ -237,41 +263,35 @@ function NewQuotation({ onSaved, editing, onCancelEdit }) {
                   <View style={s.mf}><Text style={s.mfLabel}>Freight</Text><In numeric value={b.freight} onChange={(t) => setBlock(b.key, { freight: t })} placeholder="0" /></View>
                 </View>
                 {!vd ? <Text style={s.muted}>Choose the vendor.</Text> : (<>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                    <View style={{ minWidth: 1250, flex: 1 }}>
-                      <LinearGradient colors={HEAD} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.tHead}>
-                        {COLS.map((c) => <Text key={c.label} style={[s.th, cell(c), { textAlign: c.right ? 'right' : 'left' }]}>{c.label}</Text>)}
-                      </LinearGradient>
-                      {ctx.items.filter((it) => !(b.removed && b.removed[it.id])).map((it) => {
-                        const supplies = vd.material_ids.includes(it.material_id);
-                        const r = b.rows[it.id] || EMPTY;
-                        const qty = qtyOf(it, r); const a = calc(qty, r);
-                        const over = qty > Number(it.required_qty);
-                        return (
-                          <View key={it.id} style={[s.tRow, !supplies && { opacity: 0.45 }]}>
-                            <View style={cell(COLS[0])}>
-                              <Text style={[s.td, { fontWeight: '800', color: '#222' }]}>{it.material_name}</Text>
-                              {!supplies && <Text style={s.mfLabel}>not supplied by this vendor</Text>}
-                              <Pressable onPress={() => setBlock(b.key, { removed: { ...(b.removed || {}), [it.id]: true } })}>
-                                <Text style={s.removeLink}>Remove material</Text>
-                              </Pressable>
-                            </View>
-                            <Text style={[s.td, cell(COLS[1]), { textAlign: 'right' }]}>{fmt(it.required_qty)} {it.unit}</Text>
-                            <View style={cell(COLS[2])}>{supplies && <In numeric value={r.qty ?? String(it.required_qty)} onChange={(t) => setRow(b.key, it.id, { qty: t })} />}{over && <Text style={s.removeLink}>max {fmt(it.required_qty)}</Text>}</View>
-                            <View style={cell(COLS[3])}>{supplies && <In numeric value={r.unit_price} onChange={(t) => setRow(b.key, it.id, { unit_price: t })} />}</View>
-                            <View style={cell(COLS[4])}>{supplies && <In value={r.make} onChange={(t) => setRow(b.key, it.id, { make: t })} />}</View>
-                            <View style={cell(COLS[5])}>{supplies && <In numeric value={r.mrp} onChange={(t) => setRow(b.key, it.id, { mrp: t })} />}</View>
-                            <View style={cell(COLS[6])}>{supplies && <In numeric value={r.disc_pct} onChange={(t) => setRow(b.key, it.id, { disc_pct: t })} />}</View>
-                            <View style={cell(COLS[7])}>{supplies && <In numeric value={r.gst_pct} onChange={(t) => setRow(b.key, it.id, { gst_pct: t })} />}</View>
-                            <Text style={[s.td, cell(COLS[8]), { textAlign: 'right' }]}>{supplies ? money(a.total) : '-'}</Text>
-                            <Text style={[s.td, cell(COLS[9]), { textAlign: 'right', fontWeight: '800' }]}>{supplies ? money(a.net) : '-'}</Text>
-                            <View style={cell(COLS[10])}>{supplies && <In value={r.warranty} onChange={(t) => setRow(b.key, it.id, { warranty: t })} />}</View>
-                            <View style={cell(COLS[11])}>{supplies && <In value={r.remark} onChange={(t) => setRow(b.key, it.id, { remark: t })} />}</View>
-                          </View>
-                        );
-                      })}
-                    </View>
-                  </ScrollView>
+<ScrollView horizontal showsHorizontalScrollIndicator={false}>
+  <View style={{ minWidth: 1000, flex: 1 }}>
+    <LinearGradient colors={HEAD} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.tHead}>
+      {COLS.map((c) => <Text key={c.label} style={[s.th, cell(c), { textAlign: c.right ? 'right' : 'left' }]}>{c.label}</Text>)}
+    </LinearGradient>
+    {ctx.items.map((it) => {
+      const supplies = vd.material_ids.includes(it.material_id);
+      const r = b.rows[it.id] || EMPTY;
+      const need = Number(it.required_qty);
+      const q = Number(r.qty) > 0 ? Number(r.qty) : need;       // blank = the full need
+      const a = calc(q, r);
+      return (
+        <View key={it.id} style={[s.tRow, !supplies && { opacity: 0.45 }]}>
+          <View style={cw('Material')}><Text style={[s.td, { fontWeight: '800', color: '#222' }]}>{it.material_name}</Text>{!supplies && <Text style={s.mfLabel}>not supplied by this vendor</Text>}</View>
+          <Text style={[s.td, cw('Need'), { textAlign: 'right' }]}>{fmt(it.required_qty)} {it.unit}</Text>
+          <View style={cw('Qty')}>{supplies && <In numeric value={r.qty === undefined ? String(need) : r.qty} placeholder={String(need)} onChange={(t) => setRow(b.key, it.id, { qty: t })} />}</View>
+          <View style={cw('Unit price')}>{supplies && <In numeric value={r.unit_price} onChange={(t) => setRow(b.key, it.id, { unit_price: t })} />}</View>
+          <View style={cw('Disc %')}>{supplies && <In numeric value={r.disc_pct} onChange={(t) => setRow(b.key, it.id, { disc_pct: t })} />}</View>
+          <View style={cw('GST %')}>{supplies && <In numeric value={r.gst_pct} onChange={(t) => setRow(b.key, it.id, { gst_pct: t })} />}</View>
+          <Text style={[s.td, cw('Total'), { textAlign: 'right' }]}>{supplies ? money(a.total) : '-'}</Text>
+          <Text style={[s.td, cw('Net'), { textAlign: 'right', fontWeight: '800' }]}>{supplies ? money(a.net) : '-'}</Text>
+          <View style={cw('Warranty')}>{supplies && <CellSelect title="Select warranty" value={r.warranty} options={WARRANTY} onChange={(t) => setRow(b.key, it.id, { warranty: t })} />}</View>
+          <View style={cw('Remark')}>{supplies && <In value={r.remark} onChange={(t) => setRow(b.key, it.id, { remark: t })} />}</View>
+        </View>
+      );
+    })}
+  </View>
+</ScrollView>
+
                   {Object.keys(b.removed || {}).some((k) => b.removed[k]) && (
                     <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
                       <Text style={s.mfLabel}>Removed: {ctx.items.filter((it) => b.removed && b.removed[it.id]).map((it) => it.material_name).join(', ')}</Text>
@@ -704,4 +724,8 @@ const s = StyleSheet.create({
   removeLink: { fontSize: 11.5, fontWeight: '800', color: '#DC2626', marginTop: 2 },
   fBtn: { borderRadius: 10, marginLeft: 8, marginBottom: 4 },
     rowBtn: { borderRadius: 10 },
+    cellSel: { height: 40, borderWidth: 1, borderColor: COLORS.border, borderRadius: 10, paddingLeft: 10, paddingRight: 4, backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center' },
+cellSelText: { flex: 1, fontSize: 13.5, color: COLORS.text },
+cellOpt: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 13 },
+cellOptText: { fontSize: 15, color: COLORS.text, fontWeight: '600' },
 });

@@ -58,6 +58,21 @@ function AddPO({ onSaved }) {
   }, [sel]);
 
   const setRow = (id, patch) => setRows((r) => ({ ...r, [id]: { ...r[id], ...patch } }));
+  const advanceError = (it) => {
+  const advance = Number(rows[it.indent_item_id]?.advance || 0);
+  const maxAdvance = Number(it.net_amount || 0);
+
+  if (advance < 0) return 'Advance cannot be negative';
+
+  if (advance > maxAdvance) {
+    return `Maximum advance allowed: ₹${money(maxAdvance)}`;
+  }
+
+  return '';
+};
+
+const hasAdvanceError = d?.items?.some((it) => advanceError(it));
+  
   const reload = () => api.get('/purchase-orders/quotations').then((r) => setQuos(r.data.data.items)).catch(() => {});
   const save = async () => {
     setErr(''); setSaving(true);
@@ -104,8 +119,28 @@ function AddPO({ onSaved }) {
                   <Text style={[s.td, cell(COLS[4]), { textAlign: 'right' }]}>{it.gst_pct}</Text>
                   <Text style={[s.td, cell(COLS[5]), { textAlign: 'right', fontWeight: '800' }]}>{money(it.net_amount)}</Text>
                   <View style={cell(COLS[6])}><TextInput value={rows[it.indent_item_id]?.subject || ''} onChangeText={(t) => setRow(it.indent_item_id, { subject: t })} style={s.input} /></View>
-                  <View style={cell(COLS[7])}><TextInput value={String(rows[it.indent_item_id]?.advance ?? '')} keyboardType="decimal-pad" placeholder="0" placeholderTextColor={COLORS.grey}
-                    onChangeText={(t) => setRow(it.indent_item_id, { advance: t.replace(/[^0-9.]/g, '') })} style={s.input} /></View>
+<View style={cell(COLS[7])}>
+  <TextInput
+    value={String(rows[it.indent_item_id]?.advance ?? '')}
+    keyboardType="decimal-pad"
+    placeholder="0"
+    placeholderTextColor={COLORS.grey}
+    onChangeText={(t) => setRow(it.indent_item_id, {
+      advance: t.replace(/[^0-9.]/g, '')
+    })}
+    style={[
+      s.input,
+      advanceError(it) ? { borderColor: COLORS.danger, borderWidth: 1.5 } : {}
+    ]}
+  />
+
+  {!!advanceError(it) && (
+    <Text style={{ color: COLORS.danger, fontSize: 10, marginTop: 4 }}>
+      {advanceError(it)}
+    </Text>
+  )}
+</View>
+
                 </View>
               ))}
             </View>
@@ -129,7 +164,17 @@ function AddPO({ onSaved }) {
           </View>
         </View>
         <View style={{ alignItems: 'flex-end' }}>
-          <Button mode="contained" icon="send" buttonColor="#6D28D9" loading={saving} disabled={saving} onPress={save} contentStyle={{ height: 46 }}>Save purchase order</Button>
+<Button
+  mode="contained"
+  icon="send"
+  buttonColor="#6D28D9"
+  loading={saving}
+  disabled={saving || hasAdvanceError}
+  onPress={save}
+  contentStyle={{ height: 46 }}
+>
+  Save purchase order
+</Button>
         </View>
       </>)}
     </ScrollView>
@@ -246,10 +291,6 @@ function POList({ search, tick, canEdit, onChanged }) {
   const chips = [{ value: '', label: 'All' }, { value: 'OPEN', label: 'Open' }, { value: 'CANCELLED', label: 'Cancelled' }];
   return (
     <ScrollView contentContainerStyle={{ padding: 12, paddingBottom: 40 }}>
-           <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginBottom: 10 }}>
-        <View style={s.stat}><Text style={s.kvK}>PURCHASE ORDERS</Text><Text style={s.statV}>{summary.count}</Text></View>
-        <View style={s.stat}><Text style={s.kvK}>ORDER VALUE</Text><Text style={s.statV}>{money(summary.total)}</Text></View>
-      </View>
       <FilterChips options={chips} value={status} onChange={setStatus} />
       <View style={s.panel}>
         <LinearGradient colors={HEAD} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.tHead}>

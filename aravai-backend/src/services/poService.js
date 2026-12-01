@@ -102,13 +102,31 @@ async function create(body, userId, ip) {
     if (dup) throw new AppError(`${dup.po_no} is already raised for this vendor`, 409);
     const { q, qv, items } = await winnerLines(conn, qid, vendorId);
 
-    const extra = new Map((Array.isArray(body.items) ? body.items : []).map((x) => [Number(x.indent_item_id), x]));
-    const lines = items.map((it) => {
-      const x = extra.get(it.indent_item_id) || {};
-      const advance = num(x.advance);
-      if (advance < 0) throw new AppError('Advance cannot be negative');
-      return { ...it, subject: v.optStr(x.subject, 'Subject', 255) || null, advance };
-    });
+const extra = new Map((Array.isArray(body.items) ? body.items : []).map((x) => [Number(x.indent_item_id), x]));
+
+const lines = items.map((it) => {
+  const x = extra.get(it.indent_item_id) || {};
+  const advance = num(x.advance);
+
+  if (advance < 0) {
+    throw new AppError('Advance cannot be negative');
+  }
+
+  // Advance cannot exceed the material's final amount
+  const maxAdvance = r2(num(it.net_amount));
+
+  if (advance > maxAdvance) {
+    throw new AppError(
+      `Advance for ${it.material_name} cannot exceed ₹${maxAdvance.toFixed(2)}`
+    );
+  }
+
+  return {
+    ...it,
+    subject: v.optStr(x.subject, 'Subject', 255) || null,
+    advance: r2(advance)
+  };
+});
     const gross = r2(lines.reduce((t, l) => t + num(l.total_amount), 0));
     const freight = num(qv.freight);
     const net = r2(lines.reduce((t, l) => t + num(l.net_amount), 0) + freight);
