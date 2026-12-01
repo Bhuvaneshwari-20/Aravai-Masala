@@ -16,6 +16,7 @@ import SelectField from '../../components/SelectField';
 import ModalShell from '../../components/ModalShell';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import { COLORS, fmt } from '../../theme';
+import { StatusTabs, StatusBadge, ActBtn, HEAD_LIGHT, lt } from './listUi';
 
 const HEAD = ['#7F1212', '#B01E1E', '#D1451F'];
 const money = (n) => (Math.round((Number(n) || 0) * 100) / 100).toFixed(2);
@@ -218,25 +219,87 @@ function NewQuotation({ onSaved, editing, onCancelEdit }) {
         <StepHead n="1" title="Approved indent" sub="Pick the indent you want prices for" />
         <SelectField label="Indent *" value={indentId} options={indentOptions} onChange={setIndentId} disabled={!!editing} />
         {!indents.length && <Text style={s.muted}>No approved indent yet. Approve an indent first.</Text>}
-        {ctx && (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <View style={{ minWidth: 700, flex: 1 }}>
-              <LinearGradient colors={HEAD} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.tHead}>
-{['#', 'Material', 'Available', 'To buy', 'Need by'].map((h, i) => <Text key={h} style={[s.th, { flex: i === 0 ? 0.3 : i === 1 ? 2 : 1 }]}>{h}</Text>)}
-              </LinearGradient>
-              {ctx.items.map((it, i) => (
-                <View key={it.id} style={s.tRow}>
-                  <Text style={[s.td, { flex: 0.3 }]}>{i + 1}</Text>
-                  <Text style={[s.td, { flex: 2, fontWeight: '800', color: '#222' }]}>{it.material_name}</Text>
-                  <Text style={[s.td, { flex: 1.6 }]}>{it.specification || '-'}</Text>
-                  <Text style={[s.td, { flex: 1 }]}>{fmt(it.available_qty)} {it.unit}</Text>
-                  <Text style={[s.td, { flex: 1, fontWeight: '800' }]}>{fmt(it.required_qty)} {it.unit}</Text>
-                  <Text style={[s.td, { flex: 1 }]}>{it.required_date}</Text>
-                </View>
-              ))}
-            </View>
-          </ScrollView>
-        )}
+
+{ctx && (
+  <View style={lt.panel}>
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={{ flexGrow: 1, minWidth: '100%' }}
+    >
+      <View style={{ flex: 1, minWidth: 900 }}>
+
+        {/* Header - same as Saved Quotations */}
+        <LinearGradient
+          colors={HEAD_LIGHT}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
+          style={lt.head}
+        >
+          {[
+            ['S.NO', 0.5],
+            ['MATERIAL', 2],
+            ['AVAILABLE', 1],
+            ['TO BUY', 1],
+            ['NEED BY', 1.2],
+          ].map(([h, flex]) => (
+            <Text
+              key={h}
+              style={[lt.th, { flex, paddingHorizontal: 8 }]}
+            >
+              {h}
+            </Text>
+          ))}
+        </LinearGradient>
+
+        {/* Rows - same as Saved Quotations */}
+        {ctx.items.map((it, i) => (
+          <View
+            key={it.id}
+            style={[
+              lt.row,
+              i % 2 === 1 && { backgroundColor: '#FAFBFC' },
+            ]}
+          >
+            <Text style={[lt.td, {
+              flex: 0.5,
+              paddingHorizontal: 8,
+              color: '#94A3B8'
+            }]}>
+              {i + 1}
+            </Text>
+
+            <Text style={[lt.td, {
+              flex: 2,
+              paddingHorizontal: 8,
+              fontWeight: '800',
+              color: '#0F172A'
+            }]}>
+              {it.material_name}
+            </Text>
+
+            <Text style={[lt.td, { flex: 1, paddingHorizontal: 8 }]}>
+              {fmt(it.available_qty)} {it.unit}
+            </Text>
+
+            <Text style={[lt.td, {
+              flex: 1,
+              paddingHorizontal: 8,
+              fontWeight: '800'
+            }]}>
+              {fmt(it.required_qty)} {it.unit}
+            </Text>
+
+            <Text style={[lt.td, { flex: 1.2, paddingHorizontal: 8 }]}>
+              {it.required_date}
+            </Text>
+          </View>
+        ))}
+
+      </View>
+    </ScrollView>
+  </View>
+)}
       </View>
 
       {ctx && (<>
@@ -602,6 +665,10 @@ toast(list.length ? list.map((x) => `${x.vendor_name}: ${x.message}`).join(' | '
   );
 }
 
+const QCOLS = [['S.NO', 0.5], ['Quotation No', 1.3], ['Indent No', 1.2], ['Vendors', 1], ['Created', 1], ['Status', 1.7], ['Action', 1.2]];
+const QST = { SAVED: ['PENDING APPROVAL', 'amber'], APPROVED: ['APPROVED', 'green'], REJECTED: ['REJECTED', 'red'], CANCELLED: ['CANCELLED', 'grey'] };
+
+
 function SavedList({ search, tick, initialStatus, canApprove, canEdit, onChanged, onEdit }) {
   const [rows, setRows] = useState(null);
   const [summary, setSummary] = useState({});
@@ -618,34 +685,44 @@ function SavedList({ search, tick, initialStatus, canApprove, canEdit, onChanged
   }, [search, status]);
   useFocusEffect(useCallback(() => { load(); }, [load, tick]));
   if (rows === null) return <LoadingView />;
-  const n = (k) => (summary[k] ? ` (${summary[k]})` : '');
-  const chips = [{ value: '', label: 'All' }, { value: 'SAVED', label: `Pending approval${n('SAVED')}` }, { value: 'APPROVED', label: `Approved${n('APPROVED')}` },
-    { value: 'REJECTED', label: `Rejected${n('REJECTED')}` }, { value: 'CANCELLED', label: `Cancelled${n('CANCELLED')}` }];
   return (
     <ScrollView contentContainerStyle={{ padding: 12, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} colors={[COLORS.primary]} />}>
-      <FilterChips options={chips} value={status} onChange={setStatus} />
-      <View style={s.panel}>
-        <LinearGradient colors={HEAD} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.tHead}>
-          {['S.NO', 'Quotation No', 'Indent No', 'Vendors', 'Created', 'Status', 'Action'].map((h, i) => <Text key={h} style={[s.th, { flex: i === 0 ? 0.4 : 1, textAlign: i >= 5 ? 'center' : 'left' }]}>{h}</Text>)}
-        </LinearGradient>
-        {rows.length === 0 ? <Text style={s.muted}>No quotation here</Text> : rows.map((r, i) => (
-          <View key={r.id} style={s.tRow}>
-            <Text style={[s.td, { flex: 0.4 }]}>{i + 1}</Text>
-            <View style={{ flex: 1 }}><Text style={[s.td, { fontWeight: '800', color: '#222' }]}>{r.quotation_no}</Text>{r.revision > 1 && <Text style={[s.mfLabel, { paddingHorizontal: 4 }]}>revision {r.revision}</Text>}</View>
-            <Text style={[s.td, { flex: 1 }]}>{r.indent_no}</Text>
-            <Text style={[s.td, { flex: 1 }]}>{r.vendor_count} vendor(s)</Text>
-            <Text style={[s.td, { flex: 1 }]}>{r.created_on}</Text>
-            <View style={{ flex: 1, alignItems: 'center' }}>
-              <StatusPill status={r.status} />
-              {r.status === 'APPROVED' && !!r.selected_vendor_name && <Text style={[s.mfLabel, { marginTop: 4 }]}>{r.selected_vendor_name}</Text>}
-            </View>
-            <View style={{ flex: 1, alignItems: 'center' }}>
-{canApprove && r.status === 'SAVED'
-  ? <Button compact mode="contained" icon="check-decagram" buttonColor="#16A34A" textColor="#fff" style={s.rowBtn} onPress={() => setOpenId(r.id)}>Review</Button>
-  : <Button compact mode="outlined" icon="eye-outline" textColor="#15803D" style={[s.rowBtn, { borderColor: '#86EFAC', backgroundColor: '#F0FDF4' }]} onPress={() => setOpenId(r.id)}>View</Button>}
-              </View>
+           <StatusTabs value={status} onChange={setStatus} tabs={[
+        ['', 'All'], ['SAVED', 'Pending approval', summary.SAVED], ['APPROVED', 'Approved', summary.APPROVED],
+        ['REJECTED', 'Rejected', summary.REJECTED], ['CANCELLED', 'Cancelled', summary.CANCELLED]]} />
+      <View style={lt.panel}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1, minWidth: '100%' }}>
+          <View style={{ flex: 1, minWidth: 900 }}>
+            <LinearGradient colors={HEAD_LIGHT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={lt.head}>
+              {QCOLS.map(([label, f]) => <Text key={label} style={[lt.th, { flex: f, paddingHorizontal: 4 }]}>{label}</Text>)}
+            </LinearGradient>
+            {rows.length === 0 ? (
+              <View style={lt.empty}><MCI name="clipboard-text-outline" size={30} color="#94A3B8" /><Text style={lt.emptyText}>No quotation here</Text></View>
+            ) : rows.map((r, i) => {
+              const [label, tone] = QST[r.status] || QST.CANCELLED;
+              const review = canApprove && r.status === 'SAVED';
+              return (
+                <View key={r.id} style={[lt.row, i % 2 === 1 && { backgroundColor: '#FAFBFC' }]}>
+                  <Text style={[lt.td, { flex: QCOLS[0][1], paddingHorizontal: 4, color: '#94A3B8' }]}>{i + 1}</Text>
+                  <View style={{ flex: QCOLS[1][1], paddingHorizontal: 4 }}>
+                    <Text style={[lt.td, { fontWeight: '800', color: '#0F172A' }]}>{r.quotation_no}</Text>
+                    {r.revision > 1 && <Text style={s.mfLabel}>revision {r.revision}</Text>}
+                  </View>
+                  <Text style={[lt.td, { flex: QCOLS[2][1], paddingHorizontal: 4 }]}>{r.indent_no}</Text>
+                  <Text style={[lt.td, { flex: QCOLS[3][1], paddingHorizontal: 4 }]}>{r.vendor_count}</Text>
+                  <Text style={[lt.td, { flex: QCOLS[4][1], paddingHorizontal: 4 }]}>{r.created_on}</Text>
+                  <View style={{ flex: QCOLS[5][1], paddingHorizontal: 4, alignItems: 'flex-start' }}>
+                    <StatusBadge text={label} tone={tone} />
+                    {r.status === 'APPROVED' && !!r.selected_vendor_name && <Text style={[s.mfLabel, { marginTop: 4 }]}>{r.selected_vendor_name}</Text>}
+                  </View>
+                  <View style={{ flex: QCOLS[6][1], paddingHorizontal: 4, flexDirection: 'row', flexWrap: 'wrap' }}>
+                    <ActBtn icon={review ? 'check-decagram' : 'eye-outline'} label={review ? 'Review' : 'View'} color={review ? '#16A34A' : '#475569'} onPress={() => setOpenId(r.id)} />
+                  </View>
+                </View>
+              );
+            })}
           </View>
-        ))}
+        </ScrollView>
       </View>
       <DetailModal id={openId} canApprove={canApprove} canEdit={canEdit} onDismiss={() => setOpenId(null)} onChanged={() => { load(); onChanged(); }}
         onEdit={(d) => { setOpenId(null); onEdit(d); }} />
