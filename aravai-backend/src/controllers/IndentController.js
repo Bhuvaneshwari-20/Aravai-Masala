@@ -1,7 +1,12 @@
 const svc = require('../services/indentService');
 const wrap = require('../utils/asyncWrap');
+const { canApprove } = require('../utils/approvalAssignments');
 
-exports.list = wrap((req) => svc.list(req.query));
+exports.list = wrap(async (req) => {
+  const data = await svc.list(req.query);
+  data.summary.can_approve = await canApprove(req.user, 'indent');
+  return data;
+});
 exports.get = wrap((req) => svc.getById(req.params.id));
 exports.create = wrap((req) => svc.create(req.body, req.user.id, req.ip), 201);
 exports.approve = wrap((req) => svc.decide(req.params.id, 'APPROVED', req.body, req.user, req.ip));
