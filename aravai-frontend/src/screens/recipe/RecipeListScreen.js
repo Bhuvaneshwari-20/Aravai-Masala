@@ -16,34 +16,27 @@ import Container from '../../components/Container';
 import FadeIn from '../../components/FadeIn';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import RecipeHistoryDrawer from '../../components/RecipeHistoryDrawer';
-import { ROAST, filterOf, roastOf, processOf, modeShort } from '../../components/RecipeTimeline';
+import { filterOf, roastOf, processOf, modeShort } from '../../components/RecipeTimeline';
 import { COLORS, SHADOW } from '../../theme';
 
 /* =====================================================================================================
- * Ingredients / Recipe (product-wise)
- *   The product is CREATED here (just the name). Its size + MRP are added later in Product & MRP (product dropdown).
- *   Product  = e.g. "Chicken Masala"
- *   Ingredients of that product = the raw materials it is made from (Red Chilli, Cumin Seeds, Salt ...)
- *   PROCESSING of each material is chosen here (it used to be chosen in New Batch). Two independent choices per material:
- *     Filtering Required (checkbox)  +  Roasting: Only Roasting | Roasting with Partner (partners are picked when Roasting is started)
- *   A new batch reads it from the recipe. Every change is saved as a new recipe version (see Recipe history).
- * No quantities here - they are weighed in Batching.
- * APIs:
- *   GET  /products?include=recipe        products with their current ingredient list
- *   GET  /recipes?product_id=  /recipes/:id
- *   GET  /recipes/product/:id/history    all versions (Recipe history)
- *   POST /products {product_name}        new product (name only)
- *   POST /recipes                        first ingredient list of a product ({ material_id, process_type })
- *   PUT  /recipes/:id                    full new list (saved as a new version, old version is kept)
- *   GET  /materials                      ingredients can ONLY be picked from Material Master (KG materials) - none are created here
+ * Recipe Management (product-wise) - TABLE layout
+ *   PRODUCT | INGREDIENTS (name + processing chips) | STATUS | Edit / History / Delete
+ *   The product is CREATED here (just the name). Its size + MRP are added later in Product & MRP.
+ *   PROCESSING of each material is chosen here: Filtering Required (checkbox) + Roasting (Only Roasting | Roasting with Partner)
+ *   Every change is saved as a new recipe version (see Recipe history). No quantities here - they are weighed in Batching.
+ * APIs: GET /products?include=recipe, GET /recipes, GET /recipes/:id, GET /recipes/product/:id/history,
+ *       POST /products, POST /recipes, PUT /recipes/:id, GET /materials
  * ===================================================================================================== */
 const TINTS = ['#FBE3E3', '#FFF0D6', '#E3F1EE', '#EAE6F8', '#E6F0FB', '#F6E6F1'];
+const AV_TEXT = ['#B01E1E', '#B45309', '#0F766E', '#6D28D9', '#1D4ED8', '#BE185D'];
 const tint = (id) => TINTS[Number(id) % TINTS.length];
+const tintText = (id) => AV_TEXT[Number(id) % AV_TEXT.length];
 const norm = (t) => String(t || '').trim().replace(/\s+/g, ' ');
 const usable = (m) => m.unit === 'KG' || m.unit === 'GRAM'; // materials a recipe can use
 const same = (a, b) => norm(a).toLowerCase() === norm(b).toLowerCase();
-const SHOW = 8; // ingredient chips shown on a product card
-// colours of the ingredient picker (colour-coded: blue = Filtering, amber = Only Roasting, teal = Roasting with Partner)
+const SHOW = 8; // ingredient chips shown per product row
+// colours of the ingredient picker (blue = Filtering, amber = Only Roasting, teal = Roasting with Partner)
 const PAL = { filter: '#2563EB', filterSoft: '#E8F0FE', roast: '#D97706', roastSoft: '#FEF3C7', partner: '#0D9488', partnerSoft: '#CCFBF1',
   line: '#E2E8F0', ink: '#0F172A', mute: '#64748B', bg: '#F8FAFC' };
 const ROAST_UI = { ROAST_ONLY: { c: PAL.roast, soft: PAL.roastSoft, icon: 'fire' }, ROAST_PARTNER: { c: PAL.partner, soft: PAL.partnerSoft, icon: 'layers-outline' } };
@@ -53,8 +46,6 @@ export default function IngredientListScreen() {
   const { toast } = useUi();
   const { pad, contentWidth, width: winW, height: winH } = useLayout();
   const navigation = useNavigation();
-  // 'recipe' is in the Masters menu group, so the role check passes. (The old 'ingredient' module is in no group any more,
-  // which is why Add Recipe / Edit ingredients disappeared.)
   const canCreate = can('recipe', 'create');
   const canEdit = can('recipe', 'edit');
   const canDelete = can('product', 'delete') && can('recipe', 'delete'); // deleting removes the product AND its recipe
@@ -68,11 +59,11 @@ export default function IngredientListScreen() {
   useFocusEffect(useCallback(() => { if (first.current) { first.current = false; return; } list.silentReload(); }, [list.silentReload])); // eslint-disable-line
 
   /* ---------- recipe history drawer ---------- */
-  const [hist, setHist] = useState(null);   // product whose history is open
-  const [rev, setRev] = useState(0);        // bumped after a save so an open drawer reloads
+  const [hist, setHist] = useState(null);
+  const [rev, setRev] = useState(0);
 
   /* ---------- delete product (with its whole recipe) ---------- */
-  const [del, setDel] = useState(null);          // product about to be deleted
+  const [del, setDel] = useState(null);
   const [delBusy, setDelBusy] = useState(false);
   const removeProduct = async () => {
     setDelBusy(true);
@@ -84,12 +75,12 @@ export default function IngredientListScreen() {
   /* ---------- popup ---------- */
   const [modal, setModal] = useState(false);
   const [presetProduct, setPresetProduct] = useState(null);
-  const [pname, setPname] = useState('');          // product name typed (or fixed when opened from a card)
-  const [rec, setRec] = useState(null);            // current (latest) recipe of the chosen product
+  const [pname, setPname] = useState('');
+  const [rec, setRec] = useState(null);
   const [loadingRec, setLoadingRec] = useState(false);
   const [items, setItems] = useState([]);          // [{ material_id, name, filter, roast, roast0, rtouched }]
   const [txt, setTxt] = useState('');
-  const [materials, setMaterials] = useState([]);  // all active materials [{ id, name, unit, stock }]
+  const [materials, setMaterials] = useState([]);
   const [matsLoaded, setMatsLoaded] = useState(false);
   const [errs, setErrs] = useState({});
   const [busy, setBusy] = useState(false);
@@ -106,7 +97,6 @@ export default function IngredientListScreen() {
   };
   const close = () => { if (!busy) setModal(false); };
 
-  // all active materials, for suggestions and duplicate checks
   useEffect(() => {
     if (!modal) return undefined;
     let live = true;
@@ -121,7 +111,6 @@ export default function IngredientListScreen() {
     return () => { live = false; };
   }, [modal]);
 
-  // when a product is chosen, load its existing ingredients (with their processing)
   useEffect(() => {
     setRec(null); setItems([]); setTxt(''); setLoadingRec(false);
     if (!modal || !productId) return undefined;
@@ -130,7 +119,7 @@ export default function IngredientListScreen() {
     (async () => {
       try {
         const l = (await api.get('/recipes', { params: { product_id: productId, limit: 20 } })).data.data.items || [];
-        if (l.length) { // newest version first
+        if (l.length) {
           const full = (await api.get(`/recipes/${l[0].id}`)).data.data;
           if (live) { setRec(full); setItems(full.ingredients.map((i) => ({ material_id: i.material_id, name: i.material_name, filter: filterOf(i), roast: roastOf(i), roast0: i.roast_type || null, rtouched: false }))); }
         }
@@ -143,24 +132,20 @@ export default function IngredientListScreen() {
   const pick = (m) => {
     if (!usable(m)) { setErrs((e) => ({ ...e, list: `${m.name} is in ${m.unit}. Only GRAM or KG materials can be used in a recipe.` })); return; }
     if (items.some((i) => i.material_id === m.id)) return;
-    setItems((l) => [...l, { material_id: m.id, name: m.name, filter: false, roast: 'ROAST_ONLY', roast0: null, rtouched: true }]); // same default as before (no filtering, roasting only)
+    setItems((l) => [...l, { material_id: m.id, name: m.name, filter: false, roast: 'ROAST_ONLY', roast0: null, rtouched: true }]);
     setErrs((e) => ({ ...e, list: '' }));
   };
-  // Filtering and Roasting are chosen per material here (Recipe Management); New Batch and Roasting read them from the recipe
   const toggleFilter = (k) => setItems((l) => l.map((x, j) => (j === k ? { ...x, filter: !x.filter } : x)));
-  // roasting option: Only Roasting / Roasting with Partner
   const setRoast = (k, r) => setItems((l) => l.map((x, j) => (j === k ? { ...x, roast: r, rtouched: true } : x)));
   const drop = (i) => { setItems((l) => l.filter((_, k) => k !== i)); setErrs((e) => ({ ...e, list: '' })); };
 
-  // every active material of Material Master that is not yet in this product (txt = search filter only).
-  // GRAM / KG materials first; materials in another unit are shown greyed (a recipe can use GRAM or KG materials only).
   const available = useMemo(() => {
     const k = norm(txt).toLowerCase();
     return materials
       .filter((m) => m.stock > 0 && !items.some((i) => i.material_id === m.id) && (!k || m.name.toLowerCase().includes(k)))
       .sort((a, b) => (usable(a) ? 0 : 1) - (usable(b) ? 0 : 1));
   }, [materials, items, txt]);
-  const total = materials.filter((m) => m.stock > 0).length; // materials that have stock
+  const total = materials.filter((m) => m.stock > 0).length;
   const goStock = () => { setModal(false); navigation.navigate('StockList'); };
 
   const save = async () => {
@@ -173,7 +158,6 @@ export default function IngredientListScreen() {
     if (Object.keys(e).length) return;
     setBusy(true);
     try {
-      // 0) new product: create it with just the name (size + MRP come later in Product & MRP)
       let pid = productId;
       if (!pid) {
         const name = norm(pname);
@@ -182,9 +166,6 @@ export default function IngredientListScreen() {
         pid = hit ? hit.id : (await api.post('/products', { product_name: name, packs: [] })).data.data.id;
       }
       const next = items;
-      // 1) save the product's ingredient list + processing (existing quantities, if any, are kept by the backend)
-      //    needs_filtering is still sent so older backend code that only knows the flag keeps working
-      //    roast_type: an old material whose roasting option was never touched keeps its old (empty) value, so its Roasting behaves exactly as before
       const body = { ingredients: next.map((x) => ({ material_id: x.material_id, process_type: processOf(x.filter, x.roast), needs_filtering: x.filter,
         roast_type: x.filter && !x.roast ? null : (x.rtouched ? x.roast : x.roast0) })) };
       if (rec) await api.put(`/recipes/${rec.id}`, body);
@@ -200,28 +181,40 @@ export default function IngredientListScreen() {
   };
 
   /* ---------- layout ---------- */
-  const cols = contentWidth >= 1250 ? 3 : contentWidth >= 800 ? 2 : 1;
-  // popup size: XL screens get a (almost) full-screen popup, with the ingredient rows in 2 columns
+  const wide = contentWidth >= 900;       // header on one line
+  const tableWide = contentWidth >= 760;  // real table columns; below this each row stacks
   const xl = winW >= 1200;
   const popW = xl ? 1400 : winW >= 900 ? 860 : 560;
   const listH = Math.max(330, Math.round(winH * (xl ? 0.5 : 0.42)));
-  const table = winW >= 900;   // wide screens: ingredient table (Material | Filtering | Roasting); small screens: stacked rows
-  const w = cols === 1 ? '100%' : cols === 2 ? '48.8%' : '32%';
+  const table = winW >= 900;
+  const COL_PROD = 240;
+  const COL_STATUS = 130;
+  const COL_ACT = 160;
 
   return (
     <ScrollView style={{ flex: 1, backgroundColor: COLORS.bg }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: 18, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
       <Container>
-        <View style={s.toolbar}>
-          <View style={s.searchBox}>
-            <MCI name="magnify" size={19} color={COLORS.grey} />
-            <TextInput value={q} onChangeText={setQ} placeholder="Search products..." placeholderTextColor="#B2A69C" style={s.searchInput} />
-            {!!q && <Pressable onPress={() => setQ('')} hitSlop={10}><MCI name="close-circle" size={17} color={COLORS.grey} /></Pressable>}
+        {/* ---------- page header ---------- */}
+        <View style={[s.pageHead, !wide && { flexDirection: 'column', alignItems: 'flex-start' }]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
+            <View style={s.pageIcon}><MCI name="book-open-variant" size={24} color={COLORS.primary} /></View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={s.pageTitle}>Recipe Management</Text>
+              <Text style={s.pageSub}>Ingredients of each product, how each is processed, and kg needed per 1 kg</Text>
+            </View>
           </View>
-          {(canCreate || canEdit) && (
-            <Pressable onPress={() => open(null)} accessibilityRole="button" style={({ hovered }) => [s.addBtn, hovered && { backgroundColor: COLORS.primaryDark }]}>
-              <MCI name="plus" size={18} color="#fff" /><Text style={s.addText}>Add Recipe</Text>
-            </Pressable>
-          )}
+          <View style={[s.headTools, !wide && { marginTop: 14, width: '100%' }]}>
+            <View style={[s.searchBox, !wide && { flex: 1, width: undefined }]}>
+              <MCI name="magnify" size={19} color={COLORS.grey} />
+              <TextInput value={q} onChangeText={setQ} placeholder="Search products" placeholderTextColor="#B2A69C" style={s.searchInput} />
+              {!!q && <Pressable onPress={() => setQ('')} hitSlop={10}><MCI name="close-circle" size={17} color={COLORS.grey} /></Pressable>}
+            </View>
+            {(canCreate || canEdit) && (
+              <Pressable onPress={() => open(null)} accessibilityRole="button" style={({ hovered }) => [s.addBtn, hovered && { backgroundColor: COLORS.primaryDark }]}>
+                <MCI name="plus" size={18} color="#fff" /><Text style={s.addText}>Add Recipe</Text>
+              </Pressable>
+            )}
+          </View>
         </View>
 
         {!!list.error && <Text style={s.error}>{list.error}</Text>}
@@ -234,62 +227,82 @@ export default function IngredientListScreen() {
           </View>
         )}
 
-        <View style={s.grid}>
-          {list.items.map((p, i) => {
-            const r = p.current_recipe;
-            const ing = r ? r.ingredients : [];
-            const allowed = r ? canEdit : canCreate;
-            return (
-              <FadeIn key={p.id} delay={Math.min(i, 10) * 35} from={12} style={[s.card, SHADOW.sm, { width: w }, !r && s.cardDash]}>
-                <View style={s.top}>
-                  <View style={[s.avatar, { backgroundColor: tint(p.id) }]}><Text style={s.avatarText}>{String(p.product_name).trim().charAt(0).toUpperCase()}</Text></View>
-                  <View style={{ flex: 1, minWidth: 0, marginLeft: 12 }}>
-                    <Text style={s.name} numberOfLines={1}>{p.product_name}</Text>
-                    <Text style={s.code}>{r ? `${p.product_code} · ${ing.length} ingredient${ing.length === 1 ? '' : 's'}` : p.product_code}</Text>
+        {/* ---------- recipe table ---------- */}
+        {!list.loading && list.items.length > 0 && (
+          <View style={s.tbl}>
+            {tableWide && (
+              <View style={s.tHead}>
+                <Text style={[s.tH, { width: COL_PROD }]}>PRODUCT</Text>
+                <Text style={[s.tH, { flex: 1 }]}>INGREDIENTS</Text>
+                <Text style={[s.tH, { width: COL_STATUS }]}>STATUS</Text>
+                <View style={{ width: COL_ACT }} />
+              </View>
+            )}
+            {list.items.map((p, i) => {
+              const r = p.current_recipe;
+              const ing = r ? r.ingredients : [];
+              const allowed = r ? canEdit : canCreate;
+              return (
+                <FadeIn key={p.id} delay={Math.min(i, 10) * 30} from={8}
+                  style={[s.tRow, i > 0 && s.tRowLine, !tableWide && { flexDirection: 'column', alignItems: 'flex-start' }]}>
+                  {/* product */}
+                  <View style={[s.tProd, tableWide ? { width: COL_PROD } : { width: '100%' }]}>
+                    <View style={[s.tAvatar, { backgroundColor: tint(p.id) }]}><Text style={[s.avatarText, { color: tintText(p.id) }]}>{String(p.product_name).trim().charAt(0).toUpperCase()}</Text></View>
+                    <View style={{ flex: 1, minWidth: 0, marginLeft: 12 }}>
+                      <Text style={s.name} numberOfLines={1}>{p.product_name}</Text>
+                      <Text style={s.code}>{p.product_code}</Text>
+                    </View>
                   </View>
-                  <Text style={[s.pill, r ? s.pillOk : s.pillWarn]}>{r ? '● Added' : '● Pending'}</Text>
-                </View>
 
-                {r ? (
-                  <View style={s.chips}>
-                    {ing.slice(0, SHOW).map((m, k) => (
-                      <View key={m.id || k} style={s.chip}>
-                        <Text style={s.chipText} numberOfLines={1}>{m.material_name}</Text>
-                        <Text style={s.chipProc} numberOfLines={1}>{modeShort(m)}</Text>
-                      </View>
-                    ))}
-                    {ing.length > SHOW && <View style={[s.chip, s.chipMore]}><Text style={[s.chipText, { color: COLORS.primary }]}>{`+${ing.length - SHOW} more`}</Text></View>}
+                  {/* ingredients */}
+                  <View style={[s.tIng, tableWide ? { flex: 1, paddingRight: 12 } : { width: '100%', marginTop: 10 }]}>
+                    {r ? (
+                      <>
+                        {ing.slice(0, SHOW).map((m, k) => (
+                          <View key={m.id || k} style={s.chip}>
+                            <Text style={s.chipText} numberOfLines={1}>{m.material_name}</Text>
+                            <Text style={s.chipProc} numberOfLines={1}>{modeShort(m)}</Text>
+                          </View>
+                        ))}
+                        {ing.length > SHOW && <View style={[s.chip, s.chipMore]}><Text style={[s.chipText, { color: COLORS.primary }]}>{`+${ing.length - SHOW} more`}</Text></View>}
+                      </>
+                    ) : (
+                      <Text style={s.none}>No ingredients added yet</Text>
+                    )}
                   </View>
-                ) : (
-                  <Text style={s.none}>No ingredients added for this product yet.</Text>
-                )}
 
-                {(allowed || canDelete || !!r) && (
-                  <View style={{ flexDirection: 'row', marginTop: 4 }}>
+                  {/* status */}
+                  <View style={[tableWide ? { width: COL_STATUS } : { marginTop: 10 }, { alignItems: 'flex-start' }]}>
+                    <Text style={[s.pill, r ? s.pillOk : s.pillWarn]}>{r ? `● ${ing.length} added` : '● Pending'}</Text>
+                  </View>
+
+                  {/* actions */}
+                  <View style={[s.tAct, tableWide ? { width: COL_ACT } : { marginTop: 10 }]}>
                     {allowed && (
-                      <Pressable onPress={() => open(p)} accessibilityRole="button" style={({ hovered }) => [s.link, { flex: 1, marginTop: 0 }, !r && { backgroundColor: COLORS.primarySoft }, hovered && { backgroundColor: '#F3D5D5' }]}>
-                        <MCI name={r ? 'pencil-outline' : 'plus'} size={16} color={COLORS.primary} />
-                        <Text style={s.linkText}>{r ? 'Edit ingredients' : 'Add ingredients'}</Text>
+                      <Pressable onPress={() => open(p)} accessibilityRole="button" accessibilityLabel={`${r ? 'Edit' : 'Add'} ingredients of ${p.product_name}`}
+                        style={({ hovered }) => [s.editBtn, hovered && { backgroundColor: '#F3D5D5' }]}>
+                        <MCI name={r ? 'pencil-outline' : 'plus'} size={14} color={COLORS.primary} />
+                        <Text style={s.editText}>{r ? 'Edit' : 'Add'}</Text>
                       </Pressable>
                     )}
                     {!!r && (
                       <Pressable onPress={() => setHist(p)} accessibilityRole="button" accessibilityLabel={`Recipe history of ${p.product_name}`}
-                        style={({ hovered }) => [s.histBtn, !allowed && { marginLeft: 0 }, hovered && { backgroundColor: '#F1ECE6' }]}>
-                        <MCI name="history" size={18} color={COLORS.primary} />
+                        style={({ hovered }) => [s.sqBtn, hovered && { backgroundColor: '#F1ECE6' }]}>
+                        <MCI name="history" size={16} color={COLORS.text} />
                       </Pressable>
                     )}
                     {canDelete && (
                       <Pressable onPress={() => setDel(p)} accessibilityRole="button" accessibilityLabel={`Delete ${p.product_name}`}
-                        style={({ hovered }) => [s.delBtn, hovered && { backgroundColor: '#F9D3CE' }]}>
-                        <MCI name="trash-can-outline" size={18} color={COLORS.danger} />
+                        style={({ hovered }) => [s.sqBtn, s.sqDanger, hovered && { backgroundColor: '#F9D3CE' }]}>
+                        <MCI name="trash-can-outline" size={16} color={COLORS.danger} />
                       </Pressable>
                     )}
                   </View>
-                )}
-              </FadeIn>
-            );
-          })}
-        </View>
+                </FadeIn>
+              );
+            })}
+          </View>
+        )}
 
         {list.items.length < list.total && (
           <Pressable onPress={list.loadMore} style={s.more}>
@@ -349,7 +362,6 @@ export default function IngredientListScreen() {
                           <View key={l} style={s.lg}><View style={[s.lgDot, { backgroundColor: col }]} /><Text style={s.lgText}>{`${n} ${l}`}</Text></View>
                         ))}
                       </View>
-                      {/* compact rows: many materials stay short; the list scrolls inside after ~6 rows */}
                       {table && (
                         <View style={s.thead}>
                           <Text style={[s.th, { width: 30 }]}>#</Text>
@@ -421,7 +433,7 @@ export default function IngredientListScreen() {
                       </View>
                     )}
                     {available.length > 0 ? (
-                      <View style={s.chips}>
+                      <View style={s.pickWrap}>
                         {available.map((m) => (
                           <Pressable key={m.id} onPress={() => pick(m)} style={({ hovered }) => [s.chip, usable(m) ? s.chipPick : s.chipOff, hovered && usable(m) && { backgroundColor: '#DBE7FF' }]}>
                             {!usable(m) && <MCI name="block-helper" size={11} color={COLORS.grey} />}
@@ -451,38 +463,56 @@ export default function IngredientListScreen() {
 }
 
 const s = StyleSheet.create({
-  toolbar: { flexDirection: 'row', alignItems: 'center', marginTop: 4, marginBottom: 16 },
-  searchBox: { flex: 1, flexDirection: 'row', alignItems: 'center', height: 50, backgroundColor: '#fff', borderRadius: 16, borderWidth: 1.5, borderColor: COLORS.border, paddingHorizontal: 14 },
-  searchInput: { flex: 1, marginLeft: 10, fontSize: 14.5, fontWeight: '600', color: COLORS.text, height: 46 },
-  addBtn: { height: 50, borderRadius: 16, paddingHorizontal: 22, marginLeft: 12, flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.primary, ...SHADOW.sm },
+  /* page header */
+  pageHead: { flexDirection: 'row', alignItems: 'center', marginBottom: 18 },
+  pageIcon: { width: 46, height: 46, borderRadius: 14, backgroundColor: COLORS.primarySoft, borderWidth: 1, borderColor: COLORS.primary100, alignItems: 'center', justifyContent: 'center', marginRight: 14 },
+  pageTitle: { fontSize: 26, fontWeight: '800', color: COLORS.text, letterSpacing: -0.5 },
+  pageSub: { fontSize: 13.5, fontWeight: '500', color: COLORS.grey, marginTop: 1 },
+  headTools: { flexDirection: 'row', alignItems: 'center' },
+  searchBox: { width: 300, flexDirection: 'row', alignItems: 'center', height: 46, backgroundColor: '#fff', borderRadius: 14, borderWidth: 1.5, borderColor: COLORS.border, paddingHorizontal: 14 },
+  searchInput: { flex: 1, marginLeft: 10, fontSize: 14.5, fontWeight: '600', color: COLORS.text, height: 42 },
+  addBtn: { height: 46, borderRadius: 14, paddingHorizontal: 20, marginLeft: 12, flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.primary, ...SHADOW.sm },
   addText: { marginLeft: 8, fontSize: 15, fontWeight: '800', color: '#fff' },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
-  card: { backgroundColor: '#fff', borderRadius: 20, padding: 16, marginBottom: 16, borderWidth: 1.5, borderColor: COLORS.border },
-  cardDash: { borderStyle: 'dashed', backgroundColor: '#FCFAF7' },
-  top: { flexDirection: 'row', alignItems: 'center' },
-  avatar: { width: 46, height: 46, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
-  avatarText: { fontSize: 20, fontWeight: '900', color: COLORS.primary },
-  name: { fontSize: 16.5, fontWeight: '900', color: COLORS.text },
-  code: { fontSize: 12, fontWeight: '600', color: COLORS.grey, marginTop: 1 },
-  pill: { fontSize: 11.5, fontWeight: '800', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, overflow: 'hidden', marginLeft: 8 },
+
+  /* recipe table */
+  tbl: { backgroundColor: '#fff', borderRadius: 18, borderWidth: 1, borderColor: COLORS.border, overflow: 'hidden' },
+  tHead: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FAF7F3', paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: COLORS.border },
+  tH: { fontSize: 11.5, fontWeight: '800', letterSpacing: 0.8, color: COLORS.textSoft },
+  tRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 12 },
+  tRowLine: { borderTopWidth: 1, borderTopColor: COLORS.line },
+  tProd: { flexDirection: 'row', alignItems: 'center' },
+  tAvatar: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { fontSize: 15, fontWeight: '900' },
+  name: { fontSize: 14.5, fontWeight: '800', color: COLORS.text },
+  code: { fontSize: 12, fontWeight: '500', color: COLORS.grey, marginTop: 1 },
+  tIng: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
+  none: { fontSize: 13.5, fontWeight: '500', color: COLORS.grey },
+  tAct: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
+  editBtn: { flexDirection: 'row', alignItems: 'center', height: 32, paddingHorizontal: 12, borderRadius: 8, backgroundColor: COLORS.primarySoft },
+  editText: { marginLeft: 6, fontSize: 13, fontWeight: '800', color: COLORS.primary },
+  sqBtn: { width: 32, height: 32, borderRadius: 8, marginLeft: 8, borderWidth: 1, borderColor: COLORS.border, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  sqDanger: { backgroundColor: COLORS.dangerBg, borderColor: '#F3C9C4' },
+  pill: { fontSize: 11.5, fontWeight: '800', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 8, overflow: 'hidden' },
   pillOk: { color: COLORS.ok, backgroundColor: COLORS.okBg },
   pillWarn: { color: COLORS.warn, backgroundColor: COLORS.warnBg },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 14 },
-  chip: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FAF6F1', borderRadius: 12, borderWidth: 1.5, borderColor: COLORS.border, paddingHorizontal: 11, paddingVertical: 6, marginRight: 8, marginBottom: 8, maxWidth: '100%' },
+
+  /* ingredient chips (table + picker) */
+  chip: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderRadius: 8, borderWidth: 1, borderColor: COLORS.border, paddingHorizontal: 10, paddingVertical: 4, marginRight: 8, marginVertical: 3, maxWidth: '100%' },
   chipMore: { backgroundColor: COLORS.primarySoft, borderColor: COLORS.primarySoft },
-  chipOn: { backgroundColor: '#fff', borderColor: '#E3D3C8' },
   chipOff: { backgroundColor: '#F1ECE6', borderColor: '#F1ECE6' },
   chipPick: { backgroundColor: '#EEF4FF', borderColor: '#D6E4FF' },
-  chipText: { fontSize: 13, fontWeight: '800', color: COLORS.textSoft },
-  chipProc: { fontSize: 11.5, fontWeight: '700', color: COLORS.grey, marginLeft: 6 },
-  irow: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1.5, borderColor: '#E3D3C8', paddingHorizontal: 12, paddingVertical: 8, marginBottom: 8 },
-  irowOn: { borderColor: COLORS.primary, backgroundColor: `${COLORS.primary}0D` },
-  check: { flexDirection: 'row', alignItems: 'center', marginTop: 8, alignSelf: 'flex-start', paddingVertical: 2 },
-  checkText: { marginLeft: 8, fontSize: 13.5, fontWeight: '800', color: COLORS.text },
-  crow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', paddingVertical: 6, marginBottom: 6 },
-  cname: { flex: 1, minWidth: 90, marginRight: 8 },
-  checkC: { flexDirection: 'row', alignItems: 'center', marginRight: 8, paddingVertical: 2 },
-  checkTextC: { marginLeft: 4, fontSize: 12.5, fontWeight: '800', color: COLORS.text },
+  chipText: { fontSize: 13, fontWeight: '800', color: COLORS.text },
+  chipProc: { fontSize: 12, fontWeight: '500', color: COLORS.grey, marginLeft: 6 },
+  pickWrap: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 14 },
+
+  more: { alignSelf: 'center', paddingVertical: 12, paddingHorizontal: 24, borderRadius: 14, backgroundColor: '#fff', borderWidth: 1.5, borderColor: COLORS.border, marginTop: 14 },
+  moreText: { fontSize: 14, fontWeight: '800', color: COLORS.primary },
+  emptyBox: { alignItems: 'center', padding: 36 },
+  emptyTitle: { fontSize: 16, fontWeight: '900', color: COLORS.text, marginTop: 10 },
+  emptySub: { fontSize: 13, fontWeight: '600', color: COLORS.grey, marginTop: 3, textAlign: 'center' },
+  error: { color: COLORS.danger, fontSize: 13, fontWeight: '700', marginTop: 8 },
+
+  /* popup */
   thead: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F1F5F9', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12, marginBottom: 6 },
   th: { fontSize: 11, fontWeight: '900', letterSpacing: 0.8, color: PAL.mute },
   tr: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: PAL.line, paddingVertical: 8, paddingHorizontal: 12 },
@@ -504,28 +534,11 @@ const s = StyleSheet.create({
   lg: { flexDirection: 'row', alignItems: 'center', backgroundColor: PAL.bg, borderRadius: 20, borderWidth: 1, borderColor: PAL.line, paddingHorizontal: 10, paddingVertical: 4, marginRight: 8, marginBottom: 4 },
   lgDot: { width: 8, height: 8, borderRadius: 4, marginRight: 6 },
   lgText: { fontSize: 11.5, fontWeight: '800', color: PAL.mute },
-  seg: { flexDirection: 'row', marginTop: 8, backgroundColor: '#F1ECE6', borderRadius: 10, padding: 3 },
-  segBtn: { flex: 1, height: 32, borderRadius: 8, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
-  segOn: { backgroundColor: COLORS.primary },
-  segText: { fontSize: 11.5, fontWeight: '800', color: COLORS.textSoft },
-  x: { width: 22, height: 22, borderRadius: 11, backgroundColor: COLORS.dangerBg, alignItems: 'center', justifyContent: 'center', marginLeft: 8 },
-  none: { fontSize: 13, fontWeight: '600', color: COLORS.grey, marginTop: 14, marginBottom: 8 },
-  link: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', height: 40, borderRadius: 12, backgroundColor: '#FAF6F1', marginTop: 4 },
   noStock: { flexDirection: 'row', backgroundColor: COLORS.warnBg, borderRadius: 14, padding: 12, marginBottom: 12, borderWidth: 1, borderColor: '#F5D9B8' },
   noStockTitle: { fontSize: 14.5, fontWeight: '900', color: COLORS.warn },
   noStockSub: { fontSize: 12.5, fontWeight: '600', color: COLORS.textSoft, marginTop: 3, lineHeight: 18 },
   noStockBtn: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', height: 36, paddingHorizontal: 14, borderRadius: 10, backgroundColor: COLORS.primary, marginTop: 10 },
   noStockBtnText: { marginLeft: 7, fontSize: 13, fontWeight: '800', color: '#fff' },
-  delBtn: { width: 40, height: 40, borderRadius: 12, backgroundColor: COLORS.dangerBg, alignItems: 'center', justifyContent: 'center', marginLeft: 8 },
-  histBtn: { width: 40, height: 40, borderRadius: 12, backgroundColor: '#FAF6F1', alignItems: 'center', justifyContent: 'center', marginLeft: 8 },
-  linkText: { marginHorizontal: 8, fontSize: 13.5, fontWeight: '800', color: COLORS.primary },
-  more: { alignSelf: 'center', paddingVertical: 12, paddingHorizontal: 24, borderRadius: 14, backgroundColor: '#fff', borderWidth: 1.5, borderColor: COLORS.border, marginTop: 6 },
-  moreText: { fontSize: 14, fontWeight: '800', color: COLORS.primary },
-  emptyBox: { alignItems: 'center', padding: 36 },
-  emptyTitle: { fontSize: 16, fontWeight: '900', color: COLORS.text, marginTop: 10 },
-  emptySub: { fontSize: 13, fontWeight: '600', color: COLORS.grey, marginTop: 3, textAlign: 'center' },
-  error: { color: COLORS.danger, fontSize: 13, fontWeight: '700', marginTop: 8 },
-  /* popup */
   label: { fontSize: 11.5, fontWeight: '900', letterSpacing: 0.8, color: COLORS.grey, marginTop: 8 },
   empty: { fontSize: 13.5, fontWeight: '600', color: COLORS.grey, paddingVertical: 14 },
   addBox: { backgroundColor: '#FBF8F4', borderRadius: 16, padding: 12, borderWidth: 1, borderColor: COLORS.border, marginTop: 12 },

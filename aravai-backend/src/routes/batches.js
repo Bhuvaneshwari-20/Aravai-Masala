@@ -8,6 +8,12 @@ router.use(authenticate);
 // fixed paths first, then /:id
 router.get('/', authorize('batching', 'view'), c.list);
 router.get('/active', authorize('batching', 'view'), c.active);
+router.get('/readiness', authorize('batching', 'view'), c.readiness);
+// Direct Batching (no Sales Invoice): plan -> material check -> Indent for selected shortages -> POST / with direct_request_id
+router.get('/direct-requests', authorize('batching', 'view'), c.directList);
+router.post('/direct-requests', authorize('batching', 'create'), c.directCreate);
+router.get('/direct-requests/:id/material-check', authorize('batching', 'view'), c.directCheck);
+router.post('/direct-requests/:id/indent', authorize('purchase', 'create'), c.directIndent);   // same permission as a normal Indent
 router.get('/staff', authorize('batching', 'view'), c.staff);
 router.get('/recipe-materials', authorize('batching', 'view'), rc.addableMaterials);
 router.post('/recipe-materials', authorize('batching', 'create'), rc.addMaterial);

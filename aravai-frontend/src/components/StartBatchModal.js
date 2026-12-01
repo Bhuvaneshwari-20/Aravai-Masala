@@ -12,10 +12,10 @@ import useOptions from '../hooks/useOptions';
 import useLayout from '../hooks/useLayout';
 import WeightImageVerify from './WeightImageVerify';
 import RoastPlanSection, { cleanPairs, pairError, suggestPairs } from './RoastPlanSection';
-import { ErrorBox, InfoBox, ModalFooter } from './FormBits';
+import { ErrorBox, ModalFooter } from './FormBits';
 import { COLORS, fmt } from '../theme';
 import { REQUIRE_WEIGHT_PHOTO } from '../config';
-import { toProduce, packsKg } from '../salesRequirements';
+import { toProduce, packsKg, materialsVerified } from '../salesRequirements';
 
 const r3 = (n) => Math.round(n * 1000) / 1000;
 const lineQty = (b, w) => (Number(b) || 0) * (Number(w) || 0);
@@ -33,10 +33,19 @@ const today = () => {
 };
 
 // Compact sheet-style table, like the paper "ARAVAI BATCHING PROCESS PLAN":
-// CODE | MATERIAL NAME | NO OF BAGS | WEIGHT | WEIGHED QTY | PHOTO / DEL   (Done by / Checked by are picked once below)
+// CODE | MATERIAL NAME | NO OF BAGS | WEIGHT | WEIGHED QTY | ACTIONS (photo / add bag size / delete)
 // Filtering is NOT chosen here any more: it comes from the recipe (Recipe Management).
 // Lives outside the modal component so the inputs keep focus while typing.
-const COL = { code: 92, bags: 92, wt: 108, qty: 124, photo: 84 };
+const COL = { code: 76, bags: 72, wt: 90, qty: 100, photo: 120 };
+
+// Calm, neutral note box (replaces the coloured InfoBox in this screen)
+function Note({ text }) {
+  return (
+    <View style={t.note}>
+      <Text style={t.noteText}>{text}</Text>
+    </View>
+  );
+}
 
 function Cell({ value, onChange, placeholder, digits, error, width, readOnly }) {
   const clean = (t) => {
@@ -61,20 +70,21 @@ function SheetHeader({ wide }) {
       <Text style={[t.th, { width: COL.bags, textAlign: 'center' }]}>NO OF BAGS</Text>
       <Text style={[t.th, { width: COL.wt, textAlign: 'center' }]}>WEIGHT (KG)</Text>
       <Text style={[t.th, { width: COL.qty, textAlign: 'center' }]}>WEIGHED QTY</Text>
-      <Text style={[t.th, { width: COL.photo, textAlign: 'center' }]}>PHOTO / DEL</Text>
+      <Text style={[t.th, { width: COL.photo, textAlign: 'center' }]}>ACTIONS</Text>
     </View>
   );
 }
 
-// Weighing machine photo button of one material row: upload icon (not checked) / green tick (MATCH or verified) / red or amber alert
+// Weighing machine photo button of one material row: grey upload icon (not checked) / green tick (MATCH or verified) / red or amber alert
+// Colour is only used for a real status; the default state stays neutral.
 function PhotoBtn({ photo, onPress }) {
   const st = photo && photo.status;
   const stale = !!(photo && photo.stale);
   const name = photo && photo.passed ? 'check-circle' : (st || stale) ? 'alert-circle' : 'image-plus';
-  const color = photo && photo.passed ? COLORS.ok : (st === 'MISMATCH' || (photo && photo.machineStatus === 'MISMATCH')) ? COLORS.danger : (st === 'UNREADABLE' || stale) ? COLORS.warn : COLORS.primary;
+  const color = photo && photo.passed ? COLORS.ok : (st === 'MISMATCH' || (photo && photo.machineStatus === 'MISMATCH')) ? COLORS.danger : (st === 'UNREADABLE' || stale) ? COLORS.warn : COLORS.grey;
   return (
-    <Pressable onPress={onPress} hitSlop={8} accessibilityRole="button" accessibilityLabel="Weighing machine photo">
-      <MCI name={name} size={26} color={color} />
+    <Pressable onPress={onPress} hitSlop={4} style={t.iconBtn} accessibilityRole="button" accessibilityLabel="Weighing machine photo">
+      <MCI name={name} size={18} color={color} />
     </Pressable>
   );
 }
@@ -93,31 +103,35 @@ function SheetRow({ item, row, errors, wide, onChange, onLine, onAddLine, onRemo
   );
   const tail = wide ? COL.photo : 32;
   const camBtn = <PhotoBtn photo={photo} onPress={onTogglePhoto} />;
+  // more bag sizes of the same material (icon beside the photo button)
+  const addBtn = (
+    <Pressable onPress={onAddLine} hitSlop={8} accessibilityRole="button" accessibilityLabel="Add bag size" style={[t.iconBtn, { marginLeft: 8 }]}>
+      <MCI name="plus" size={18} color={COLORS.grey} />
+    </Pressable>
+  );
   // delete icon beside the photo button (hidden when only one material is left)
   const delBtn = canRemove ? (
-    <Pressable onPress={onRemoveMaterial} hitSlop={8} accessibilityRole="button" accessibilityLabel="Remove this material from the batch" style={{ marginLeft: 8 }}>
-      <MCI name="trash-can-outline" size={24} color={COLORS.danger} />
+    <Pressable onPress={onRemoveMaterial} hitSlop={8} accessibilityRole="button" accessibilityLabel="Remove this material from the batch" style={[t.iconBtn, { marginLeft: 8 }]}>
+      <MCI name="trash-can-outline" size={18} color={COLORS.grey} />
     </Pressable>
   ) : null;
+  const process = `${item.process_type === 'FILTER_ONLY' ? 'Filtering Only' : filter ? 'Filtering + Roasting' : 'Roasting Only'}${item.roast_type === 'ROAST_PARTNER' ? ' · Roasting with Partner' : ''}`;
   return (
-    <View style={[t.row, filter && t.rowOn]}>
+    <View style={t.row}>
       <View style={[t.rowMain, !wide && { flexDirection: 'column', alignItems: 'flex-start' }]}>
-        <View style={[{ flexDirection: 'row', alignItems: 'center' }, wide ? { flex: 1 } : { marginBottom: 6 }]}>
+        <View style={[{ flexDirection: 'row', alignItems: 'center' }, wide ? { flex: 1 } : { marginBottom: 6, alignSelf: 'stretch' }]}>
           <View style={t.code}><Text style={t.codeText}>{item.material_code}</Text></View>
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={t.name} numberOfLines={1}>{item.material_name}</Text>
-            <Text style={t.stock}>Stock {fmt(stockKg(item))} kg</Text>
-            <Text style={t.fTag}>{`${item.process_type === 'FILTER_ONLY' ? 'Filtering Only' : filter ? 'Filtering + Roasting' : 'Roasting Only'}${item.roast_type === 'ROAST_PARTNER' ? ' · Roasting with Partner' : ''} (from recipe)`}</Text>
+            <Text style={t.meta} numberOfLines={1}>
+              <Text>{`Stock ${fmt(stockKg(item))} kg · `}</Text>
+              <Text style={t.fTag}>{`${process} (from recipe)`}</Text>
+            </Text>
           </View>
-          {!wide && (
-            <View style={{ alignItems: 'center', marginLeft: 8 }}>
-              <Text style={t.thSmall}>PHOTO</Text>
-              <View style={{ flexDirection: 'row', alignItems: 'center' }}>{camBtn}{delBtn}</View>
-            </View>
-          )}
+          {!wide && <View style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 8 }}>{camBtn}{addBtn}{delBtn}</View>}
         </View>
         {inputs}
-        {wide && <View style={{ width: COL.photo, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}>{camBtn}{delBtn}</View>}
+        {wide && <View style={{ width: COL.photo, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}>{camBtn}{addBtn}{delBtn}</View>}
       </View>
       {/* more bag sizes of the same material: 10 kg x 3 = 30, then 5 kg x 4 = 20 -> weighed qty 50 */}
       {extra.map((l, n) => (
@@ -128,16 +142,10 @@ function SheetRow({ item, row, errors, wide, onChange, onLine, onAddLine, onRemo
           <Text style={t.x}>=</Text>
           <View style={[t.lineQty, { width: COL.qty }]}><Text style={t.lineQtyText}>{fmt(lineQty(l.bags, l.wt))}</Text></View>
           <Pressable onPress={() => onRemoveLine(n)} hitSlop={8} accessibilityLabel="Remove bag size" style={{ width: tail, alignItems: 'center' }}>
-            <MCI name="close-circle" size={20} color={COLORS.danger} />
+            <MCI name="close-circle-outline" size={19} color={COLORS.grey} />
           </Pressable>
         </View>
       ))}
-      <View style={[{ flexDirection: 'row', alignItems: 'center' }, wide ? { alignSelf: 'flex-end', marginRight: tail } : { alignSelf: 'flex-start' }]}>
-        <Pressable onPress={onAddLine} hitSlop={6} style={t.addLine}>
-          <MCI name="plus" size={14} color={COLORS.green} />
-          <Text style={t.addLineText}>Add bag size</Text>
-        </Pressable>
-      </View>
       {extra.length > 0 && <Text style={t.matTotal}>{`Total ${item.material_name}: ${fmt(Number(row.qty) || 0)} kg`}</Text>}
       {!!(errors.bags || errors.wt || errors.qty || errors.photo) && <Text style={t.err}>{errors.qty || errors.bags || errors.wt || errors.photo}</Text>}
       {/* kept mounted once opened, so a verified photo is not lost when the panel is closed */}
@@ -151,33 +159,34 @@ function SheetRow({ item, row, errors, wide, onChange, onLine, onAddLine, onRemo
 }
 
 const t = StyleSheet.create({
-  head: { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.greyBg, borderRadius: 8, paddingVertical: 8, paddingHorizontal: 10, marginBottom: 4 },
-  th: { fontSize: 11.5, fontWeight: '900', letterSpacing: 0.6, color: COLORS.grey },
-  row: { borderBottomWidth: 1, borderBottomColor: COLORS.border, paddingVertical: 12, paddingHorizontal: 6 },
-  rowOn: { backgroundColor: `${COLORS.primary}0D`, borderRadius: 8 },
-  thSmall: { fontSize: 9, fontWeight: '900', letterSpacing: 0.5, color: COLORS.grey },
+  head: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, paddingHorizontal: 8, borderBottomWidth: 1, borderBottomColor: COLORS.border },
+  th: { fontSize: 11, fontWeight: '900', letterSpacing: 0.6, color: COLORS.grey },
+  row: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: COLORS.border, paddingVertical: 12, paddingHorizontal: 8 },
   rowMain: { flexDirection: 'row', alignItems: 'center' },
-  code: { width: COL.code - 8, marginRight: 8, backgroundColor: COLORS.greyBg, borderRadius: 6, paddingVertical: 3, alignItems: 'center' },
-  codeText: { fontSize: 11.5, fontWeight: '900', color: COLORS.grey },
-  name: { fontSize: 16, fontWeight: '800', color: COLORS.text },
-  stock: { fontSize: 11, fontWeight: '600', color: COLORS.grey },
-  fTag: { fontSize: 11, fontWeight: '800', color: COLORS.primary },
-  cell: { height: 44, borderWidth: 1, borderColor: '#E3D3C8', borderRadius: 8, backgroundColor: '#fff', fontSize: 15, fontWeight: '700', color: COLORS.text, paddingHorizontal: 6, outlineStyle: 'none' },
-  x: { width: 16, textAlign: 'center', color: COLORS.grey, fontWeight: '800' },
-  err: { color: COLORS.danger, fontSize: 11.5, fontWeight: '700', marginTop: 3, marginLeft: 4 },
-  extraRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', marginTop: 6 },
-  lineQty: { height: 44, borderWidth: 1, borderColor: '#E3D3C8', borderRadius: 8, backgroundColor: COLORS.greyBg, alignItems: 'center', justifyContent: 'center' },
-  lineQtyText: { fontSize: 14, fontWeight: '700', color: COLORS.text },
-  matTotal: { alignSelf: 'flex-end', marginTop: 4, marginRight: 4, fontSize: 12.5, fontWeight: '900', color: COLORS.ok },
-  addLine: { flexDirection: 'row', alignItems: 'center', marginTop: 6, paddingVertical: 2 },
-  addLineText: { fontSize: 12, fontWeight: '800', color: COLORS.green, marginLeft: 3 },
-  fcheck: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: COLORS.border, borderRadius: 12, padding: 12, marginTop: 4, backgroundColor: '#fff' },
-  fcheckOn: { borderColor: COLORS.primary, backgroundColor: `${COLORS.primary}0D` },
-  pill: { alignSelf: 'flex-start', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3, marginRight: 6, marginTop: 4 },
-  addMat: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start', borderWidth: 1.5, borderStyle: 'dashed', borderColor: COLORS.green, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 10, marginTop: 12 },
-  addMatText: { marginLeft: 8, fontSize: 14, fontWeight: '800', color: COLORS.green },
-  removed: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', marginTop: 8 },
-  undo: { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.greyBg, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 4, marginRight: 6, marginTop: 4 },
+  code: { width: COL.code - 8, marginRight: 8 },
+  codeText: { fontSize: 11, fontWeight: '700', letterSpacing: 0.5, color: COLORS.grey },
+  name: { fontSize: 14.5, fontWeight: '800', color: COLORS.text },
+  meta: { fontSize: 11, fontWeight: '600', color: COLORS.grey, marginTop: 1 },
+  fTag: { fontSize: 11, fontWeight: '600', color: COLORS.grey },
+  cell: { height: 34, borderWidth: 1, borderColor: COLORS.border, borderRadius: 6, backgroundColor: '#fff', fontSize: 14, fontWeight: '600', color: COLORS.text, paddingHorizontal: 4, outlineStyle: 'none' },
+  x: { width: 14, textAlign: 'center', color: COLORS.grey, fontWeight: '800' },
+  err: { color: COLORS.danger, fontSize: 11.5, fontWeight: '700', marginTop: 2, marginLeft: 4 },
+  extraRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', marginTop: 4 },
+  lineQty: { height: 34, borderWidth: 1, borderColor: COLORS.border, borderRadius: 6, backgroundColor: COLORS.greyBg, alignItems: 'center', justifyContent: 'center' },
+  lineQtyText: { fontSize: 13.5, fontWeight: '700', color: COLORS.text },
+  iconBtn: { width: 32, height: 32, borderRadius: 8, borderWidth: 1, borderColor: COLORS.border, alignItems: 'center', justifyContent: 'center' },
+  matTotal: { alignSelf: 'flex-end', marginTop: 3, marginRight: 4, fontSize: 12, fontWeight: '800', color: COLORS.text },
+  fcheck: { flexDirection: 'row', alignItems: 'center', borderTopWidth: 1, borderTopColor: COLORS.border, paddingVertical: 12, paddingHorizontal: 8, marginTop: 4 },
+  fcheckOn: {},
+  addMat: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 10 },
+  addMatText: { marginLeft: 6, fontSize: 13.5, fontWeight: '700', color: COLORS.grey },
+  removed: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', marginTop: 6 },
+  undo: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: COLORS.border, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 4, marginRight: 6, marginTop: 4 },
+  note: { borderLeftWidth: 3, borderLeftColor: COLORS.border, paddingLeft: 10, paddingVertical: 2, marginBottom: 10 },
+  noteText: { fontSize: 12.5, fontWeight: '600', color: COLORS.grey, lineHeight: 18 },
+  totalBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderTopWidth: 1, borderTopColor: COLORS.border, paddingVertical: 12, paddingHorizontal: 8, marginTop: 4, marginBottom: 8 },
+  totalLabel: { fontWeight: '700', fontSize: 13, color: COLORS.grey },
+  totalValue: { fontWeight: '800', fontSize: 17, color: COLORS.text },
 });
 
 // latest active recipe version of a product (null when there is none)
@@ -191,7 +200,8 @@ const fetchRecipe = async (productId) => {
 // for each -> save.  Saving closes BATCHING; the batch continues at FILTERING and/or ROASTING.
 // Which materials need Filtering is read from the recipe (Recipe Management); it is not asked here.
 // requirement (optional) = a sales production requirement: the product is fixed and the batch covers only the packs typed below (partial production allowed).
-export default function StartBatchModal({ visible, onDismiss, onSaved, requirement }) {
+// initialProductId (optional, no requirement) = product preselected by Production Preparation (Direct Batching).
+export default function StartBatchModal({ visible, onDismiss, onSaved, requirement, initialProductId }) {
   const { isWide } = useLayout();
   const products = useOptions('/products', { active: 'true' }, (p) => ({ value: p.id, label: p.product_name }), visible);
   // any active weighing machine can be chosen, also one that was used for an earlier batch (no "in use" lock)
@@ -217,7 +227,7 @@ export default function StartBatchModal({ visible, onDismiss, onSaved, requireme
   useEffect(() => {
     if (visible) {
       setAddOpen(false);
-      setDate(today()); setProductId(requirement ? requirement.product_id : null); setPacks(requirement ? String(toProduce(requirement)) : ''); setRecipe(null); setRows({}); setPhotos({}); setPanels({}); setErrors({}); setErr(''); setSaving(false); savingRef.current = false;
+      setDate(today()); setProductId(requirement ? requirement.product_id : (initialProductId || null)); setPacks(requirement ? String(toProduce(requirement)) : ''); setRecipe(null); setRows({}); setPhotos({}); setPanels({}); setErrors({}); setErr(''); setSaving(false); savingRef.current = false;
       setMachineId(null); setRemoved({}); setProcessMode('SEQUENTIAL'); setPairs([]);
     }
   }, [visible]); // eslint-disable-line
@@ -298,15 +308,8 @@ export default function StartBatchModal({ visible, onDismiss, onSaved, requireme
   // Filtering comes from the recipe: materials flagged there go to Filtering, the others go straight to Roasting.
   const filterItems = active.filter((i) => Number(i.needs_filtering) === 1);
   const needsFiltering = filterItems.length > 0;
-  // Materials whose weighing machine photo weight is not a MATCH yet. A photo is needed for every material when
-  // REQUIRE_WEIGHT_PHOTO is on; when it is off a photo is optional, but one that was taken (even a stale / failed / unchecked one) must be a MATCH.
-  // const photoPending = active.filter((i) => {
-  //   const p = photos[i.material_id];
-  //   const ok = !!(p && p.passed && String(p.materialId) === String(i.material_id));
-  //   return !ok && (REQUIRE_WEIGHT_PHOTO || !!(p && (p.imageId || p.stale || p.hasPhoto)));
-  // });
 
-    // Weighing machine photo check is OFF for now (REQUIRE_WEIGHT_PHOTO = false in config.js):
+  // Weighing machine photo check is OFF for now (REQUIRE_WEIGHT_PHOTO = false in config.js):
   // a photo is optional and never blocks Save Batch. Turn it on by setting REQUIRE_WEIGHT_PHOTO = true.
   const photoPending = !REQUIRE_WEIGHT_PHOTO ? [] : active.filter((i) => {
     const p = photos[i.material_id];
@@ -314,10 +317,13 @@ export default function StartBatchModal({ visible, onDismiss, onSaved, requireme
   });
   // Save Batch stays clickable for the other fields so that every empty / wrong one is highlighted when it is pressed,
   // but it is locked until QR and weight verification have passed for the materials above.
-  const canSave = !!recipe && active.length > 0 && photoPending.length === 0;
+  // A sales requirement that came from Batching carries its raw material verification (requirement.check): no batch until every ingredient is available.
+  const notVerified = !!requirement && !!requirement.check && !materialsVerified(requirement);
+  const canSave = !!recipe && active.length > 0 && photoPending.length === 0 && !notVerified;
 
   const save = async () => {
     if (savingRef.current) return; // already saving: ignore the second tap
+    if (notVerified) { setErr('Raw material is not fully available. Verify the stock (Recheck Stock) before creating the batch.'); return; }
     const e = {};
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) e.date = 'Use YYYY-MM-DD';
     if (!productId) e.product = 'Select the product';
@@ -386,16 +392,17 @@ export default function StartBatchModal({ visible, onDismiss, onSaved, requireme
           <SelectField label="Product *" value={productId} options={products} onChange={setProductId} error={errors.product} disabled={!!requirement} />
           <SelectField label="Weighing machine *" value={machineId} options={machines} onChange={setMachineId} error={errors.machine} />
         </FormRow>
+        {notVerified && <Note text="Batch creation is locked: raw material is not fully available / verified for this requirement. Use Recheck Stock in Batching after the GRN." />}
         {!!requirement && (
           <View style={{ marginBottom: 6 }}>
-            <InfoBox text={`Sales requirement: ${requirement.product_name} ${requirement.packing_size_label}. Sales ${fmt(requirement.required_packs)} · stock ${fmt(requirement.available_stock)} · production required ${fmt(toProduce(requirement))} packs (≈ ${fmt(packsKg(requirement, toProduce(requirement)))} kg of finished powder). Produce less now to split it into several batches.`} />
+            <Note text={`Sales requirement: ${requirement.product_name} ${requirement.packing_size_label}. Sales ${fmt(requirement.required_packs)} · stock ${fmt(requirement.available_stock)} · production required ${fmt(toProduce(requirement))} packs (≈ ${fmt(packsKg(requirement, toProduce(requirement)))} kg of finished powder). Produce less now to split it into several batches.`} />
             <FormField label="Packs to produce in this batch *" digits value={packs} onChangeText={setPacks} error={errors.packs}
               hint={Number(packs) > 0 ? `≈ ${fmt(packsKg(requirement, Math.floor(Number(packs))))} kg` : undefined} />
           </View>
         )}
         {loadingRecipe && (
           <View style={{ alignItems: 'center', margin: 16 }}>
-            <ActivityIndicator color={COLORS.primary} />
+            <ActivityIndicator color={COLORS.grey} />
             <Text style={{ color: COLORS.grey, fontWeight: '600', marginTop: 6 }}>Loading recipe…</Text>
           </View>)}
         {!!recipe && (
@@ -411,7 +418,7 @@ export default function StartBatchModal({ visible, onDismiss, onSaved, requireme
             })}
             {/* a material that is not in the recipe yet (e.g. Salt): added to the recipe as a new version, used from this batch onwards */}
             <Pressable onPress={() => setAddOpen(true)} style={t.addMat} accessibilityRole="button" accessibilityLabel="Add material">
-              <MCI name="plus-circle-outline" size={20} color={COLORS.green} />
+              <MCI name="plus-circle-outline" size={18} color={COLORS.grey} />
               <Text style={t.addMatText}>Add Material</Text>
             </Pressable>
             {removedItems.length > 0 && (
@@ -419,26 +426,26 @@ export default function StartBatchModal({ visible, onDismiss, onSaved, requireme
                 <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.grey, marginRight: 6, marginTop: 4 }}>Left out of this batch:</Text>
                 {removedItems.map((i) => (
                   <Pressable key={i.material_id} onPress={restoreMaterial(i.material_id)} style={t.undo} accessibilityLabel={`Add ${i.material_name} back`}>
-                    <Text style={{ fontSize: 12, fontWeight: '800', color: COLORS.text }}>{i.material_name}</Text>
-                    <MCI name="undo-variant" size={14} color={COLORS.primary} style={{ marginLeft: 5 }} />
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.text }}>{i.material_name}</Text>
+                    <MCI name="undo-variant" size={14} color={COLORS.grey} style={{ marginLeft: 5 }} />
                   </Pressable>
                 ))}
               </View>
             )}
 
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: total > 0 ? COLORS.okBg : COLORS.warnBg, borderRadius: 10, padding: 12, marginTop: 10, marginBottom: 14 }}>
-              <Text style={{ fontWeight: '800', color: total > 0 ? COLORS.ok : COLORS.warn }}>Total weighed</Text>
-              <Text style={{ fontWeight: '900', fontSize: 16, color: total > 0 ? COLORS.ok : COLORS.warn }}>{fmt(total)} kg</Text>
+            <View style={t.totalBar}>
+              <Text style={t.totalLabel}>Total weighed</Text>
+              <Text style={t.totalValue}>{fmt(total)} kg</Text>
             </View>
 
-            {photoPending.length > 0 && <InfoBox text={`Save Batch unlocks when the weight read from the weighing machine photo is a MATCH with the weighed qty. Pending: ${photoPending.map((i) => i.material_name).join(', ')}`} />}
+            {photoPending.length > 0 && <Note text={`Save Batch unlocks when the weight read from the weighing machine photo is a MATCH with the weighed qty. Pending: ${photoPending.map((i) => i.material_name).join(', ')}`} />}
 
             <RoastPlanSection active={active} needsFiltering={needsFiltering} mode={processMode} onMode={setProcessMode} pairs={pairs} onPairs={setPairs} error={errors.pairs} />
  
             {/* Read-only: Filtering is configured in Recipe Management. Flagged materials go to the Filtering cards; the others go to Roasting. */}
             <View style={[t.fcheck, needsFiltering && t.fcheckOn]}>
-              <MCI name={needsFiltering ? 'filter-variant' : 'arrow-right-bold-circle-outline'} size={24} color={needsFiltering ? COLORS.primary : COLORS.grey} />
-              <Text style={{ flex: 1, marginLeft: 10, fontWeight: '800', color: COLORS.text }}>
+              <MCI name={needsFiltering ? 'filter-variant' : 'arrow-right-bold-circle-outline'} size={22} color={COLORS.grey} />
+              <Text style={{ flex: 1, marginLeft: 10, fontWeight: '700', fontSize: 13, color: COLORS.text }}>
                 {needsFiltering
                   ? `Filtering (from recipe): ${filterItems.map((i) => i.material_name).join(', ')}. The other materials go straight to Roasting.`
                   : 'No filtering in this recipe. Roasting starts directly.'}

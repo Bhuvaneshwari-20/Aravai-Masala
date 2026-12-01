@@ -6,6 +6,7 @@ export const MENU = [
 
   { module: 'recipe', label: 'Recipe Management', icon: '📖', color: '#8B5CF6', screen: 'RecipeList' },
   { module: 'filtering', label: 'Filtering', icon: '🧺', color: '#0891B2', screen: 'FilteringList' },
+  { module: 'production_prep', label: 'Production Preparation', icon: '📋', color: '#0D9488', screen: 'PreparationList' },
   { module: 'batching', label: 'Batching', icon: '⚖️', color: '#14B8A6', screen: 'BatchList' },
   { module: 'roasting', label: 'Roasting', icon: '🔥', color: '#F97316', screen: 'RoastingList' },
   { module: 'grinding', label: 'Grinding', icon: '⚙️', color: '#64748B', screen: 'GrindingList' },
@@ -34,9 +35,9 @@ export const MENU = [
 // Home screen sections (order matters)
 export const GROUPS = [
   // order follows the factory flow: set up masters -> produce -> stock & tracking -> sell & dispatch -> admin
- { title: 'Masters', icon: 'database', color: '#C62828', modules: ['material', 'vendor', 'product', 'recipe', 'machine'] },
+  { title: 'Masters', icon: 'database', color: '#C62828', modules: ['material', 'vendor', 'recipe', 'product', 'machine'] },
    { title: 'Purchase Management', icon: 'cart-arrow-down', color: '#B45309', modules: ['purchase','quotation','po', 'grn'] },
-  { title: 'Production', icon: 'factory', color: '#D97706', modules: ['batching', 'filtering', 'roasting', 'grinding', 'blending', 'packing'] },
+  { title: 'Production', icon: 'factory', color: '#D97706', modules: ['production_prep', 'batching', 'filtering', 'roasting', 'grinding', 'blending', 'packing'] },
   { title: 'Stock & Tracking', icon: 'chart-box', color: '#6D28D9', modules: ['stock', 'finished_goods', 'tracking', 'process_loss', 'reports'] },
   { title: 'Sales Management', icon: 'cart', color: '#047857', modules: ['sales_dashboard', 'sales_entry', 'sales_delivery', 'sales_return', 'sales_report'] },
   { title: 'Admin', icon: 'shield-account', color: '#BE185D', modules: ['users'] },
@@ -52,6 +53,7 @@ export const ACTION_LABELS = {
 const CRUD = ['create', 'edit', 'delete'];
 const RUN = ['start', 'stop', 'create', 'edit', 'history', 'review', 'remark', 'approve'];   // filtering / roasting / grinding: start + stop machines
 export const MODULE_ACTIONS = {
+  production_prep: ['create'],                    // create = release to Batching (Indent needs the Indent permission)
   batching: ['create', 'edit', 'delete', 'history', 'review', 'remark', 'approve'],
   filtering: RUN, roasting: RUN, grinding: RUN,
   blending: ['create', 'edit', 'history', 'review', 'remark', 'approve'],

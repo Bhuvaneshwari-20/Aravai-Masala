@@ -2,6 +2,11 @@ const svc = require('../services/batchService');
 const wrap = require('../utils/asyncWrap');
 
 exports.list = wrap((req) => svc.list(req.query));
+exports.readiness = wrap((req) => svc.readiness(req.query));
+exports.directList = wrap((req) => svc.directList(req.query));
+exports.directCreate = wrap((req) => svc.directCreate(req.body, req.user, req.ip), 201);
+exports.directCheck = wrap((req) => svc.directCheck(req.params.id));
+exports.directIndent = wrap((req) => svc.directIndent(req.params.id, req.body, req.user, req.ip), 201);
 exports.active = wrap(() => svc.active());
 exports.staff = wrap(() => svc.staff());
 exports.weighingMachines = wrap(() => svc.weighingMachines());

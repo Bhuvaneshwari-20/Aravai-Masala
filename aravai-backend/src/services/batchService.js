@@ -4,9 +4,7 @@ const { audit } = require('../utils/audit');
 const AppError = require('../utils/AppError');
 const v = require('../utils/validate');
 const stock = require('./stockService');
-// Weight photo is OPTIONAL by default. It is mandatory only when .env explicitly says REQUIRE_WEIGHT_PHOTO=true (keep the frontend config.js flag the same).
-// A photo that IS sent is always checked: it must be a MATCH with the entered weight.
-const REQUIRE_WEIGHT_PHOTO = String(process.env.REQUIRE_WEIGHT_PHOTO || '').toLowerCase() === 'true';
+// Weight photo is OPTIONAL. A photo that IS sent is still checked: it must be a MATCH with the entered weight.
 const wimg = require('./batchWeightImageService');   // weighing machine photo check
 const machines = require('./machineService');
 const { MACHINE_QR_ENABLED } = require('../utils/featureFlags'); // QR scanning / QR token validation / machine identification: OFF unless MACHINE_QR_ENABLED=true
@@ -206,7 +204,9 @@ async function setRoastPairs(batchIdRaw, body, user, ip) {
 async function getById(idRaw, db = pool) {
   const id = v.toId(idRaw, 'batch id');
   const b = await loadBatch(db, id);
-  return { ...shape(b), plan: await buildPlan(db, b), sales_requirement: await reqs.forBatch(db, id) };
+  const sales = await reqs.forBatch(db, id);
+  const direct = sales ? null : await reqs.directForBatch(db, id);   // entry type: linked to a sales requirement = SALES_INVOICE, otherwise DIRECT (with or without a plan)
+  return { ...shape(b), plan: await buildPlan(db, b), entry_type: sales ? 'SALES_INVOICE' : 'DIRECT', sales_requirement: sales, direct_request: direct };
 }
 
 // The one batch that currently holds the lock (running OR on hold), or null.
@@ -268,6 +268,14 @@ async function start(body, userId, ip) {
   const reqPacks = reqId ? v.intRange(body.planned_packs, 'Packs to produce', 1, 100000000) : null;
   if (reqId && reqPacks === undefined) throw new AppError('Enter the packs to produce');
   const reqRateId = reqId && body.packing_rate_id ? v.toId(body.packing_rate_id, 'pack size') : null;
+  // Direct Batching (no Sales Invoice): optionally made for a saved plan (direct_request_id); with no id it is still recipe-checked below.
+  const directId = body.direct_request_id ? v.toId(body.direct_request_id, 'direct batching request') : null;
+  const entryIn = body.entry_type === undefined || body.entry_type === null || body.entry_type === '' ? null : String(body.entry_type).toUpperCase();
+  if (entryIn && !['SALES_INVOICE', 'DIRECT'].includes(entryIn)) throw new AppError('Entry type must be SALES_INVOICE or DIRECT');
+  if (reqId && directId) throw new AppError('A batch is made either for a sales requirement or for a direct batching request, not both');
+  if (entryIn === 'SALES_INVOICE' && !reqId) throw new AppError('Select the sales requirement for a Sales Invoice batch');
+  if (entryIn === 'DIRECT' && reqId) throw new AppError('A Direct Batching batch cannot be linked to a sales requirement');
+  if (directId && entryIn === 'SALES_INVOICE') throw new AppError('A Sales Invoice batch cannot be linked to a direct batching request');
 
   // Filtering per material comes from the recipe (recipe rows are never edited after they are saved, so reading them here is safe).
   const [recFlags] = await pool.query('SELECT material_id, needs_filtering, process_type FROM recipe_details WHERE recipe_id = ?', [recipeId]);
@@ -329,6 +337,8 @@ async function start(body, userId, ip) {
   return withTransaction(async (conn) => {
     // must be the FIRST statement: the row lock makes two starts for one requirement queue up, so the same packs can never be batched twice
     const reqRow = reqId ? await reqs.lockRequirement(conn, reqId, { productId, packingRateId: reqRateId }) : null;
+    const directRow = directId ? await reqs.lockDirect(conn, directId, { productId }) : null;   // same lock for a direct plan: a plan is batched once
+    if (reqRow) await reqs.assertMaterialsReady(conn, reqRow, reqPacks);   // a batch for a sales requirement needs every raw material in stock (after the GRN)
     const [prod] = await conn.query('SELECT id, is_active FROM product_master WHERE id = ?', [productId]);
     if (!prod.length) throw new AppError('Product not found', 404);
     if (!prod[0].is_active) throw new AppError('Product is inactive');
@@ -336,6 +346,13 @@ async function start(body, userId, ip) {
     if (!rec.length) throw new AppError('Recipe not found', 404);
     if (rec[0].product_id !== productId) throw new AppError('This recipe does not belong to the selected product');
     if (!rec[0].is_active) throw new AppError('This recipe was updated by someone else. Close New Batch, open it again and select the product to use the latest recipe.', 409);
+
+    // Direct Batching: every ingredient of the recipe must be in stock for the kg being made (planned kg of the plan, or the weighed total if more).
+    // Same server-side rule as a Sales Invoice batch, so a direct API call cannot skip it.
+    if (!reqRow) {
+      if (directRow && directRow.recipe_id !== recipeId) throw new AppError('The recipe does not match the direct batching request. Close New Batch, open it again and select the product');
+      await reqs.assertDirectReady(conn, productId, Math.max(total, directRow ? directRow.planned_qty_kg : 0));
+    }
 
     const userIds = [doneBy, checkedBy].filter(Boolean);
     const [users] = await conn.query('SELECT id FROM users WHERE id IN (?) AND is_active = 1', [userIds]);
@@ -369,7 +386,6 @@ async function start(body, userId, ip) {
     // Weighing machine photo of every weighed material: the OCR weight must be a MATCH with the entered weight (same material + same weight). Any photo that is sent must be a MATCH.
     for (const i of items) {
       const name = byId.get(i.material_id).material_name;
-      if (REQUIRE_WEIGHT_PHOTO && !i.image_id) throw new AppError(`${name}: take a photo of the weighing machine display and verify the weight (MATCH needed)`);
       if (i.image_id) {
         try { await wimg.claim(conn, { imageId: i.image_id, batchId: null, materialId: i.material_id, weighedQty: i.quantity_kg, userId, machineId, allowDraft: true }); }
         catch (e) { if (e instanceof AppError) e.message = `${name}: ${e.message}`; throw e; }
@@ -385,6 +401,8 @@ async function start(body, userId, ip) {
       [batchNo, date, productId, recipeId, total, nextStage, needsFiltering ? 1 : 0, roastingMode, processMode, total, userId, machineId, machineId]);
     const id = r.insertId;
     const salesLink = reqRow ? await reqs.linkBatch(conn, reqRow, { batchId: id, plannedPacks: reqPacks, userId }) : null;   // fails (and rolls the whole batch back) when the packs do not fit
+
+    const directLink = directRow ? await reqs.linkDirectBatch(conn, directRow, { batchId: id, userId }) : null;   // UNIQUE (batch_id): the plan can never serve two batches
 
     const alerts = [];
     for (const i of items) {
@@ -409,8 +427,8 @@ async function start(body, userId, ip) {
     if (pairsSent) await saveRoastGroups(conn, id, userId);   // group + members saved in the same transaction as the batch
     const created = await getById(id, conn);
     await audit({ userId, action: 'CREATE', table: 'batch_master', recordId: id,
-      newValues: { batch_no: batchNo, product_id: productId, recipe_id: recipeId, total_kg: total, stage: nextStage, roasting_mode: roastingMode,process_mode: processMode, roast_partner_of: Object.fromEntries(partnerCol), needs_filtering: needsFiltering, materials: items, doneBy, checkedBy, sales_requirement: salesLink }, ip }, conn);
-    return { ...created, low_stock_alerts: alerts, sales_requirement: salesLink };
+      newValues: { batch_no: batchNo, product_id: productId, recipe_id: recipeId, total_kg: total, stage: nextStage, roasting_mode: roastingMode,process_mode: processMode, roast_partner_of: Object.fromEntries(partnerCol), needs_filtering: needsFiltering, materials: items, doneBy, checkedBy, entry_type: reqRow ? 'SALES_INVOICE' : 'DIRECT', sales_requirement: salesLink, direct_request: directLink }, ip }, conn);
+    return { ...created, low_stock_alerts: alerts, sales_requirement: salesLink, direct_request: directLink || created.direct_request };
   });
 }
 
@@ -472,10 +490,9 @@ async function addBatching(batchIdRaw, body, user, ip) {
       }
       machineId = lockedId;
     }
-    // The weighing machine photo is optional (compulsory only when REQUIRE_WEIGHT_PHOTO=true). A photo that is sent must be a MATCH with the entered weight.
+    // The weighing machine photo is optional. A photo that is sent must be a MATCH with the entered weight.
     // Without a photo the weighed quantity must be entered by hand (a blank quantity is only allowed together with a photo, see autoQty above).
     const imageId = body.weight_image_id ? v.toId(body.weight_image_id, 'weight photo') : null;
-    if (REQUIRE_WEIGHT_PHOTO && !imageId) throw new AppError('Take a photo of the weighing machine display and verify the weight first. Saving needs a MATCH');
     if (imageId) {
       // MATCH only, same batch + material + weight, unused
       const w = await wimg.claim(conn, { imageId, batchId, materialId, weighedQty: weighed, machineId: machineId || null });
@@ -641,7 +658,6 @@ async function updateMaterial(batchIdRaw, materialIdRaw, body, user, ip) {
       delta = r3(weighed - old);
       if (Math.abs(delta) > 0.0005) {
         // the photo of the machine display showed the OLD quantity: it is released, and a new verified photo is needed when photos are compulsory
-        if (!imageId && REQUIRE_WEIGHT_PHOTO) throw new AppError('The quantity changed: take a photo of the weighing machine display and verify the new weight (MATCH needed)');
         const st = await stock.postTxn(conn, {
           material_id: materialId, direction: delta > 0 ? 'OUT' : 'IN', txn_type: delta > 0 ? 'ISSUE' : 'ADJUSTMENT_IN', qty: await stockQtyOf(conn, materialId, Math.abs(delta)), txn_date: v.date(),
           issue_type: delta > 0 ? 'PRODUCTION' : null, purpose: `Batch ${b.batch_no} - ${bd.material_name} quantity corrected (${old} kg to ${weighed} kg)`,
@@ -771,4 +787,12 @@ async function resume(batchIdRaw, userId, ip) {
   });
 }
 
-module.exports = { list, active, getById, staff, weighingMachines, verifyMachine, start, setRoastPairs, addBatching, addExtraMaterial, updateMaterial, removeMaterial, removeBatch, completeBatching, hold, resume };
+const readiness = (q) => reqs.readiness(q);   // read-only: can a batch be made for this sales requirement now (all recipe ingredients in stock)?
+
+// Direct Batching (no Sales Invoice) - same material check / indent / batch gate as Sales Invoice Production
+const directCreate = (body, user, ip) => reqs.directCreate(body, user, ip);
+const directList = (q) => reqs.directList(q);
+const directCheck = (id) => reqs.directMaterialCheck(pool, id);
+const directIndent = (id, body, user, ip) => reqs.directIndent(id, body, user, ip);
+
+module.exports = { readiness, directCreate, directList, directCheck, directIndent, list, active, getById, staff, weighingMachines, verifyMachine, start, setRoastPairs, addBatching, addExtraMaterial, updateMaterial, removeMaterial, removeBatch, completeBatching, hold, resume };

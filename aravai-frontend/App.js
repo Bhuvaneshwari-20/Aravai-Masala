@@ -52,7 +52,7 @@ import SalesReportScreen from './src/screens/sales/SalesReportScreen';
 import IndentScreen from './src/screens/purchase/IndentScreen';
 import { linking } from './src/linking';
 import QuotationScreen from './src/screens/quotation/QuotationScreen';
-
+ import ProductionPrepScreen from './src/screens/production/ProductionPrepScreen';
 
 
 const Stack = createNativeStackNavigator();
@@ -127,6 +127,9 @@ function Root() {
    <Stack.Screen name="FinishedGoodsStock" component={FinishedGoodsStockScreen} />
 
  <Stack.Screen name="QuotationList" component={QuotationScreen} options={{ title: 'Vendor Quotation' }} />
+
+
+<Stack.Screen name="PreparationList" component={ProductionPrepScreen} />
       
       <Stack.Screen name="POList" component={PurchaseOrderScreen} />
       </Stack.Navigator>

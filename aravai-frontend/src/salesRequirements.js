@@ -14,8 +14,18 @@ import api from './api';
 //   }] }
 const n = (v) => Number(v) || 0;
 
+// accepts the API names and the raw table column names, so a different spelling can never hide a requirement
+export const normalizeReq = (r) => ({
+  ...r,
+  required_packs: n(r.required_packs ?? r.required_qty ?? r.required_quantity),
+  shortage_packs: n(r.shortage_packs ?? r.production_required),
+  batched_packs: n(r.batched_packs),
+  packed_packs: n(r.packed_packs),
+  batches: r.batches || [],
+});
+
 export const fetchRequirements = async () => {
-  const items = (await api.get('/sales/production-requirements')).data.data.items || [];
+  const items = ((await api.get('/sales/production-requirements')).data.data.items || []).map(normalizeReq);
   // sufficient stock = no production requirement, so those lines never show
   return items.filter((r) => n(r.shortage_packs) > 0);
 };
@@ -26,6 +36,12 @@ export const toProduce = (r) => Math.max(n(r.shortage_packs) - n(r.batched_packs
 export const pendingPack = (r) => Math.max(n(r.batched_packs) - n(r.packed_packs), 0);
 export const pct = (part, whole) => (n(whole) > 0 ? Math.min(Math.round((n(part) / n(whole)) * 100), 100) : 0);
 export const packsKg = (r, packs) => Math.round(n(packs) * n(r.weight_grams)) / 1000;
+
+// Raw material verification (r.check is attached by requirementMaterials.loadRequirementChecks).
+// A requirement is READY only when every ingredient is available; until then it stays PENDING and no batch can be created.
+export const materialsVerified = (r) => !!r && !!r.check && r.check.state === 'OK';
+export const reqReady = (r) => toProduce(r) > 0 && materialsVerified(r);
+export const reqPending = (r) => toProduce(r) > 0 && !materialsVerified(r);
 
 // requirement lines grouped by the batch they were produced in (used by the Packing board)
 export const linksByBatch = (reqs) => {

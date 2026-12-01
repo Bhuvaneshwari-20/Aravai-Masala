@@ -44,7 +44,8 @@ async function getById(idRaw) {
   return { ...rows[0], items };
 }
 
-async function create(body, userId, ip) {
+// Validates and saves an indent on the connection it is given (so a caller can link it to other rows in the SAME transaction).
+async function createIn(conn, body, userId, ip) {
   if (!Array.isArray(body.items) || !body.items.length) throw new AppError('Add at least one material');
   if (body.items.length > MAX_ITEMS) throw new AppError(`At most ${MAX_ITEMS} materials in one indent`);
   const date = v.date(body.indent_date, 'Indent date', { allowFuture: false });
@@ -57,7 +58,7 @@ async function create(body, userId, ip) {
   items.forEach((i, n) => { if (i.required_date < date) throw new AppError(`Required date (line ${n + 1}) cannot be before the indent date`); });
   const remarks = v.optStr(body.remarks, 'Remarks', 500);
 
-  return withTransaction(async (conn) => {
+  {
     // available quantity comes from the stock, not from the screen
     const [mats] = await conn.query('SELECT id, material_name, unit, current_stock, is_active FROM materials WHERE id IN (?)', [[...new Set(items.map((i) => i.material_id))]]);
     const byId = new Map(mats.map((m) => [m.id, m]));
@@ -73,8 +74,10 @@ async function create(body, userId, ip) {
       [items.map((i) => { const m = byId.get(i.material_id); return [r.insertId, i.material_id, i.specification, m.current_stock || 0, i.required_qty, m.unit || 'KG', i.required_date]; })]);
     await audit({ userId, action: 'CREATE', table: 'indents', recordId: r.insertId, newValues: { indent_no: no, lines: items.length }, ip }, conn);
     return { id: r.insertId, indent_no: no };
-  });
+  }
 }
+
+const create = (body, userId, ip) => withTransaction((conn) => createIn(conn, body, userId, ip));
 
 // Manager / Super Admin: APPROVED or REJECTED (reason compulsory for a rejection)
 async function decide(idRaw, status, body, user, ip) {
@@ -180,4 +183,4 @@ async function nextNo() {
   return { indent_no: `IND-${new Date().getFullYear()}-${String(r.n).padStart(4, '0')}` };
 }
 
-module.exports = { list, getById, create, update, remove, decide, cancel, requestReedit, allowReedit, nextNo };
+module.exports = { list, getById, create, createIn, update, remove, decide, cancel, requestReedit, allowReedit, nextNo };

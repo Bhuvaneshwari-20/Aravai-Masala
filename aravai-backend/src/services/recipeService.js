@@ -6,6 +6,7 @@ const v = require('../utils/validate');
 
 const shape = (r) => ({ ...r, is_active: !!r.is_active });
 
+
 /*
  * Processing configuration of a recipe material (set in Recipe Management, read by batches):
  *   FILTER_ONLY  = Filtering Only

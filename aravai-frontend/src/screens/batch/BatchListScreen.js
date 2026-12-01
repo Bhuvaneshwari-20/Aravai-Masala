@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, FlatList, Pressable, RefreshControl, StyleSheet, Alert, Platform, ScrollView } from 'react-native';
 import { Text, ActivityIndicator } from 'react-native-paper';
 import { MaterialCommunityIcons as MCI } from '@expo/vector-icons';
@@ -18,7 +18,8 @@ import LoadingView from '../../components/LoadingView';
 import EmptyView from '../../components/EmptyView';
 import Badge from '../../components/Badge';
 import InfoCard, { CardList, InfoLine, ChevronDot, toneOf, useCardCols } from '../../components/InfoCard';
-import { fetchRequirements, toProduce, pendingPack, pct, packsKg } from '../../salesRequirements';
+import { toProduce, pendingPack, pct, packsKg, reqReady, reqPending } from '../../salesRequirements';
+import { loadRequirementChecks } from '../../requirementMaterials';
 import { COLORS, SHADOW, fmt } from '../../theme';
 
 export const STATUS = {
@@ -109,13 +110,13 @@ function Bar({ label, done, total, color }) {
 function RequirementCard({ r, canStart, busy, onStart }) {
   const left = toProduce(r);
   return (
-    <View style={[q.card, { borderColor: left > 0 ? COLORS.warn : COLORS.ok }]}>
+    <View style={[q.card, { borderColor: COLORS.ok }]}>
       <View style={q.top}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={q.name} numberOfLines={1}>{r.product_name} · {r.packing_size_label}</Text>
           <Text style={q.sub} numberOfLines={1}>{r.invoice_no ? `Invoice ${r.invoice_no}` : 'Sales order'}{r.customer_name ? ` · ${r.customer_name}` : ''}</Text>
         </View>
-        <Badge tone={left > 0 ? 'warn' : 'ok'} text={left > 0 ? 'SHORTAGE' : 'IN PRODUCTION'} />
+        <Badge tone="ok" text={left > 0 ? 'READY FOR PRODUCTION' : 'IN PRODUCTION'} />
       </View>
       <View style={q.stats}>
         <View style={q.stat}><Text style={q.sl}>SALES QTY</Text><Text style={q.sv}>{fmt(r.required_packs)}</Text></View>
@@ -135,7 +136,7 @@ function RequirementCard({ r, canStart, busy, onStart }) {
   );
 }
 
-export default function BatchListScreen({ navigation }) {
+export default function BatchListScreen({ navigation, route }) {
   const { can } = useAuth();
   const { toast } = useUi();
   const { isWide, isPhone, pad } = useLayout();
@@ -147,6 +148,8 @@ export default function BatchListScreen({ navigation }) {
   const [reqs, setReqs] = useState(null);          // sales requirements with a production shortage (null = loading)
   const [reqErr, setReqErr] = useState('');
   const [startReq, setStartReq] = useState(null);   // requirement the New Batch popup is opened for
+  const [busyId, setBusyId] = useState(null);       // requirement whose stock is being verified before the batch popup opens
+  const [directProduct, setDirectProduct] = useState(null); // product released from Production Preparation (Direct Batching)
   const dSearch = useDebounce(search, 400);
   const list = usePagedList('/batches', { search: dSearch || undefined });
   const canDelete = can('batching', 'delete');
@@ -155,8 +158,20 @@ export default function BatchListScreen({ navigation }) {
     try { setActive((await api.get('/batches/active')).data.data); } catch (e) { /* banner is optional */ }
   }, []);
   const loadReqs = useCallback(async () => {
-    try { setReqs(await fetchRequirements()); setReqErr(''); } catch (e) { setReqErr(errMsg(e)); setReqs((p) => p || []); }
+    try { const items = await loadRequirementChecks({ withProcurement: false }); setReqs(items); setReqErr(''); return items; } catch (e) { setReqErr(errMsg(e)); setReqs((p) => p || []); return null; }
   }, []);
+
+  // Start Production: the stock is read once more, so a batch is never created on an old check
+  const startFor = async (r) => {
+    if (busyId || startReq) return;
+    setBusyId(r.id);
+    const items = await loadReqs();
+    setBusyId(null);
+    const now = items && items.find((x) => x.id === r.id);
+    if (now && reqReady(now)) setStartReq(now);
+    else toast(items ? 'Raw material is not fully available. The requirement is back in Production Preparation.' : 'Could not verify the raw material. Try again.');
+  };
+
   const loadCounts = useCallback(() => {
     Promise.allSettled([count({}), count({ status: 'IN_PROGRESS' }), count({ status: 'COMPLETED' }), count({ status: 'ON_HOLD' }), count({ status: 'OPEN' })]).then((r) => {
       const v = (i) => (r[i].status === 'fulfilled' ? r[i].value : undefined);
@@ -170,6 +185,26 @@ export default function BatchListScreen({ navigation }) {
     if (first.current) { first.current = false; return; }
     list.silentReload();
   }, [list.silentReload, loadActive, loadCounts, loadReqs]));
+
+  // Release from Production Preparation: opens the batch popup for the verified requirement (or the chosen product for Direct Batching)
+  const handled = useRef(null);
+  const stamp = route && route.params && route.params.at;
+  useEffect(() => {
+    const p = route && route.params;
+    if (!p || !p.at || handled.current === p.at) return;
+    handled.current = p.at;
+    (async () => {
+      if (p.releaseRequirementId) {
+        const items = await loadReqs();
+        const now = items && items.find((x) => x.id === p.releaseRequirementId);
+        if (now && reqReady(now) && can('batching', 'create')) setStartReq(now);
+        else toast('This requirement is not verified. Complete it in Production Preparation first.');
+      } else if (p.releaseProductId && can('batching', 'create')) {
+        setDirectProduct(p.releaseProductId); setShowStart(true);
+      }
+      navigation.setParams({ releaseRequirementId: undefined, releaseProductId: undefined, at: undefined });
+    })();
+  }, [stamp]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const open = (item) => navigation.navigate('BatchDetail', { id: item.id });
 
@@ -186,6 +221,10 @@ export default function BatchListScreen({ navigation }) {
     } catch (e) { toast(errMsg(e)); }
     deletingRef.current = false;
   };
+
+  // pending (not verified) requirements stay in Production Preparation; Batching lists the verified ones and those already in production
+  const visibleReqs = (reqs || []).filter((r) => toProduce(r) <= 0 || reqReady(r));
+  const pendingN = (reqs || []).filter(reqPending).length;
 
   const empty = <EmptyView icon="⚖️" message="No batches yet" />;
   const footer = list.loadingMore ? <ActivityIndicator style={{ margin: 16 }} color={COLORS.primary} /> : null;
@@ -217,13 +256,19 @@ export default function BatchListScreen({ navigation }) {
         </Container>
       )}
 
-      {!!reqs && reqs.length > 0 && (
+      {!!reqs && (visibleReqs.length > 0 || pendingN > 0) && (
         <Container>
           <View style={[q.wrap, { marginHorizontal: pad }]}>
-            <Text style={q.title}>Sales production requirements ({reqs.length})</Text>
-            <Text style={q.hint}>Only the shortage after finished goods stock is shown.</Text>
+            <Text style={q.title}>Sales production requirements ({visibleReqs.length})</Text>
+            <Text style={q.hint}>Only requirements released from Production Preparation (all raw material verified) are listed here.</Text>
+            {pendingN > 0 && (
+              <Pressable onPress={() => navigation.navigate('PreparationList')} disabled={!can('production_prep', 'view')} accessibilityRole="button" style={q.pending}>
+                <MCI name="clipboard-clock-outline" size={18} color={COLORS.warn} />
+                <Text style={q.pendingText}>{`${pendingN} requirement${pendingN > 1 ? 's are' : ' is'} pending raw material verification`}{can('production_prep', 'view') ? ' · open Production Preparation' : ''}</Text>
+              </Pressable>
+            )}
             <ScrollView style={{ maxHeight: isPhone ? 300 : 280 }} nestedScrollEnabled showsVerticalScrollIndicator={false}>
-              {reqs.map((r) => <RequirementCard key={r.id} r={r} canStart={can('batching', 'create')} busy={!!startReq || showStart} onStart={() => setStartReq(r)} />)}
+              {visibleReqs.map((r) => <RequirementCard key={r.id} r={r} canStart={can('batching', 'create')} busy={!!busyId || !!startReq || showStart} onStart={() => startFor(r)} />)}
             </ScrollView>
           </View>
         </Container>
@@ -266,8 +311,8 @@ export default function BatchListScreen({ navigation }) {
         )}
       </Container>
 
-      <StartBatchModal visible={showStart || !!startReq} requirement={startReq} onDismiss={() => { setShowStart(false); setStartReq(null); }}
-        onSaved={(b) => { setShowStart(false); setStartReq(null); list.reload(); loadActive(); loadCounts(); loadReqs(); toast(`Batch ${b.batch_no} saved - next: ${stageText(b)}`); }} />
+      <StartBatchModal visible={showStart || !!startReq} requirement={startReq} initialProductId={directProduct} onDismiss={() => { setShowStart(false); setStartReq(null); setDirectProduct(null); }}
+        onSaved={(b) => { setShowStart(false); setStartReq(null); setDirectProduct(null); list.reload(); loadActive(); loadCounts(); loadReqs(); toast(`Batch ${b.batch_no} saved - next: ${stageText(b)}`); }} />
     </View>
   );
 }
@@ -301,6 +346,8 @@ const q = StyleSheet.create({
   track: { height: 7, borderRadius: 4, backgroundColor: COLORS.greyBg, overflow: 'hidden' },
   fill: { height: 7, borderRadius: 4 },
   note: { fontSize: 12, fontWeight: '700', color: COLORS.warn, marginTop: 6 },
+  pending: { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.warnBg, borderRadius: 10, padding: 10, marginBottom: 8 },
+  pendingText: { flex: 1, marginLeft: 8, fontSize: 12.5, fontWeight: '700', color: COLORS.warn },
   btn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', height: 40, borderRadius: 10, backgroundColor: COLORS.primary, marginTop: 10 },
   btnText: { color: '#fff', fontWeight: '800', fontSize: 13.5, marginLeft: 6 },
 });

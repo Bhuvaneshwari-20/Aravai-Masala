@@ -15,8 +15,7 @@ import useLayout from '../../hooks/useLayout';
 import { CUSTOMER_TYPES, TYPE_STYLE, typeLabel, niceDate } from './salesUtils';
 import { COLORS, fmt, money } from '../../theme';
 
-// Customers / Agencies master: search (name, code, phone, city), type + status filters, paging, view and edit.
-// GET /sales/customers?search=&type=&active=&page=&limit=   POST /sales/customers   PUT /sales/customers/:id
+
 const TYPE_FILTER = [{ value: '', label: 'All Types' }, ...CUSTOMER_TYPES];
 const STATUS_FILTER = [{ value: '1', label: 'Active' }, { value: '0', label: 'Inactive' }, { value: '', label: 'All' }];
 const PER_PAGE = [5, 10, 20, 50].map((n) => ({ value: n, label: `${n} per page` }));
@@ -38,7 +37,8 @@ function PageBtn({ icon, label, on, disabled, onPress }) {
   );
 }
 
-export default function SalesCustomersTab({ active, onChanged }) {
+// search / addKey (optional) come from the page header: `search` drives the list and hides the search box in this card, `addKey` (a counter) opens the Add Customer popup
+export default function SalesCustomersTab({ active, onChanged, search: extSearch, addKey }) {
   const { can } = useAuth();
   const { toast } = useUi();
   const { isPhone } = useLayout();
@@ -54,8 +54,10 @@ export default function SalesCustomersTab({ active, onChanged }) {
   const [form, setForm] = useState({ open: false, customer: null });
   const [view, setView] = useState(null);
   const seq = useRef(0);
+  const ext = extSearch !== undefined;     // the page header owns the search box and the Add Customer button
 
-  useEffect(() => { const t = setTimeout(() => { setSearch(q.trim()); setPage(1); }, 350); return () => clearTimeout(t); }, [q]);
+  useEffect(() => { const t = setTimeout(() => { setSearch((ext ? extSearch : q).trim()); setPage(1); }, 350); return () => clearTimeout(t); }, [q, extSearch, ext]);
+  useEffect(() => { if (addKey) setForm({ open: true, customer: null }); }, [addKey]);   // header "Add Customer" button
 
   const load = useCallback(async () => {
     const my = ++seq.current;
@@ -81,16 +83,18 @@ export default function SalesCustomersTab({ active, onChanged }) {
 
   return (
     <View>
-      <Panel title="Customers / Agencies" icon="account-group"
-        right={can('sales_entry', 'create') ? <Btn icon="plus" label="Add Customer" filled onPress={() => setForm({ open: true, customer: null })} style={{ marginLeft: 0, height: 42 }} /> : null}>
+      <Panel 
+        right={!ext && can('sales_entry', 'create') ? <Btn icon="plus" label="Add Customer" filled onPress={() => setForm({ open: true, customer: null })} style={{ marginLeft: 0, height: 42 }} /> : null}>
         {/* filters */}
         <View style={[s.filters, isPhone && { flexDirection: 'column' }]}>
-          <View style={[s.search, !isPhone && { flex: 1 }]}>
-            <MCI name="magnify" size={20} color={COLORS.textSoft} />
-            <TextInput value={q} onChangeText={setQ} placeholder="Search by customer name, phone or city..." placeholderTextColor="#B5ABA3" style={s.searchInput} />
-            {!!q && <Pressable onPress={() => setQ('')} hitSlop={8}><MCI name="close-circle" size={18} color={COLORS.grey} /></Pressable>}
-          </View>
-          <View style={[s.fWrap, isPhone && { marginLeft: 0, marginTop: 10 }]}>
+          {!ext && (
+            <View style={[s.search, !isPhone && { flex: 1 }]}>
+              <MCI name="magnify" size={20} color={COLORS.textSoft} />
+              <TextInput value={q} onChangeText={setQ} placeholder="Search by customer name, phone or city..." placeholderTextColor="#B5ABA3" style={s.searchInput} />
+              {!!q && <Pressable onPress={() => setQ('')} hitSlop={8}><MCI name="close-circle" size={18} color={COLORS.grey} /></Pressable>}
+            </View>
+          )}
+          <View style={[s.fWrap, ext && { marginLeft: 0 }, isPhone && { marginLeft: 0, marginTop: 10 }]}>
             <Text style={s.fLabel}>Type</Text>
             <MiniSelect value={type} options={TYPE_FILTER} onChange={(v) => { setType(v); setPage(1); }} title="type" />
           </View>

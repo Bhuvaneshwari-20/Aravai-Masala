@@ -131,9 +131,11 @@ function cleanInvoice(b) {
     if (!PAY_MODES.includes(d.payment_mode)) throw new AppError(`Payment mode must be one of ${PAY_MODES.join(', ')}`);
   }
   d.requirements = reqs.clean(b.requirements);   // product + pack size + required packs, sent by Sales Entry (optional)
-  if (!Array.isArray(b.items) || !b.items.length) throw new AppError('Add at least one product to the invoice');
-  if (b.items.length > MAX_LINES) throw new AppError(`An invoice can have at most ${MAX_LINES} lines`);
-  d.items = b.items.map((i, n) => {
+  // an order whose packs are all still to be produced has no stock lines: it is saved for its production requirements only
+  const rawItems = Array.isArray(b.items) ? b.items : [];
+  if (!rawItems.length && !d.requirements.length) throw new AppError('Add at least one product to the invoice');
+  if (rawItems.length > MAX_LINES) throw new AppError(`An invoice can have at most ${MAX_LINES} lines`);
+  d.items = rawItems.map((i, n) => {
     if (!i) throw new AppError(`Line ${n + 1} is empty`);
     const qty = h.wholeNum(i.qty, `Line ${n + 1}: pack quantity`, { max: 10000000 });
     if (qty <= 0) throw new AppError(`Line ${n + 1}: pack quantity must be more than 0`);
@@ -147,15 +149,28 @@ function cleanInvoice(b) {
 
 async function createInvoice(body, userId, ip) {
   const d = cleanInvoice(body);
-  return withTransaction(async (conn) => {
+  const out = await withTransaction(async (conn) => {
     const [[cust]] = await conn.query('SELECT id, customer_name, is_active FROM sales_customers WHERE id = ?', [d.customer_id]);
     if (!cust) throw new AppError('Customer / agency not found', 404);
     if (!cust.is_active) throw new AppError('This customer / agency is inactive');
 
     const rateIds = [...new Set(d.items.map((i) => i.packing_rate_id))];
-    const [rates] = await conn.query('SELECT * FROM product_packing_rates WHERE id IN (?) AND is_active = 1', [rateIds]);
+    const [rates] = rateIds.length ? await conn.query('SELECT * FROM product_packing_rates WHERE id IN (?) AND is_active = 1', [rateIds]) : [[]];
     const rateMap = new Map(rates.map((r) => [r.id, r]));
     for (const id of rateIds) if (!rateMap.has(id)) throw new AppError('A selected SKU / pack size does not exist or is inactive');
+
+    // packs taken from finished goods stock, per exact pack size
+    const allocated = new Map();
+    for (const it of d.items) allocated.set(it.packing_rate_id, (allocated.get(it.packing_rate_id) || 0) + it.qty);
+    // exact pack size only: stock of one pack size can never be invoiced against an order for another pack size
+    if (d.requirements.length) {
+      const ordered = new Map(d.requirements.map((q) => [q.packing_rate_id, q.qty]));
+      for (const [id, qty] of allocated) {
+        const sku = rateMap.get(id).sku_code;
+        if (!ordered.has(id)) throw new AppError(`${sku}: this pack size is not in the order. Only the ordered pack size can be taken from finished goods stock`);
+        if (qty > ordered.get(id)) throw new AppError(`${sku}: ${qty} packs taken from stock but only ${ordered.get(id)} packs were ordered`);
+      }
+    }
 
     let invoiceNo = d.invoice_no;
     if (invoiceNo) {
@@ -186,11 +201,16 @@ async function createInvoice(body, userId, ip) {
       lines[it.idx] = { id: li.insertId, sku_code: r.sku_code, qty: it.qty, rate: it.rate, amount, batches: out.allocations.map((a) => ({ batch_no: a.batch_no, qty: a.qty })) };
     }
     // production requirements go to Batching in the same transaction as the invoice: both are saved, or neither
-    const requirements = await reqs.recordForInvoice(conn, { invoiceId: inv.insertId, requirements: d.requirements, userId });
+    // production required = ordered packs - packs just taken from finished goods stock (same pack size only)
+    const requirements = await reqs.recordForInvoice(conn, { invoiceId: inv.insertId, requirements: d.requirements, allocated, userId });
     const result = { id: inv.insertId, invoice_no: invoiceNo, invoice_date: d.invoice_date, customer: cust.customer_name, total_qty: totalQty, total_amount: total, items: lines, warnings, requirements };
     await audit({ userId, action: 'CREATE', table: 'sales_invoices', recordId: inv.insertId, newValues: result, ip }, conn);
     return result;
   });
+  // raw material check of the packs still to be produced (required / available / shortage per ingredient). NO Indent is created here:
+  // the user selects the shortage materials and calls POST /sales/invoices/:id/indent. After the commit, so it can never undo the invoice.
+  out.raw_material = await reqs.afterInvoice(out.id);
+  return out;
 }
 
 /* ---------- one invoice ---------- */
@@ -263,8 +283,14 @@ async function history(q) {
   if (q.status === 'ACTIVE' || q.status === 'CANCELLED') { w.push('i.status = ?'); a.push(q.status); }
   else if (['date', 'customer', 'sku'].includes(group)) w.push("i.status = 'ACTIVE'");
   const where = w.length ? `WHERE ${w.join(' AND ')}` : '';
-  const joins = `FROM sales_invoice_items ii JOIN sales_invoices i ON i.id = ii.invoice_id JOIN sales_customers c ON c.id = i.customer_id
-                JOIN product_master p ON p.id = ii.product_id JOIN product_packing_rates r ON r.id = ii.packing_rate_id`;
+  // The invoice list starts from the invoice (LEFT JOIN the lines), so an order with no stock lines - every pack still to be
+  // produced, saved for its production requirements only - is listed too. Every other group still needs real sales lines.
+  const joins = group === 'invoice'
+    ? `FROM sales_invoices i JOIN sales_customers c ON c.id = i.customer_id
+       LEFT JOIN sales_invoice_items ii ON ii.invoice_id = i.id
+       LEFT JOIN product_master p ON p.id = ii.product_id LEFT JOIN product_packing_rates r ON r.id = ii.packing_rate_id`
+    : `FROM sales_invoice_items ii JOIN sales_invoices i ON i.id = ii.invoice_id JOIN sales_customers c ON c.id = i.customer_id
+       JOIN product_master p ON p.id = ii.product_id JOIN product_packing_rates r ON r.id = ii.packing_rate_id`;
   const from = `${joins} ${where}`;
   const totals = () => historyTotals(`${joins} WHERE ${[...baseW, "i.status = 'ACTIVE'"].join(' AND ')}`, baseA);
   const sums = `SUM(ii.qty) AS packs_sold, SUM(ii.amount) AS gross_sales, SUM(ii.returned_qty) AS packs_returned,
@@ -281,8 +307,8 @@ async function history(q) {
   if (group === 'invoice') {
     const [[{ total }]] = await pool.query(`SELECT COUNT(DISTINCT i.id) AS total ${from}`, a);
     const [items] = await pool.query(
-      `SELECT i.id, i.invoice_no, i.invoice_date, i.status, i.payment_mode, c.customer_name, c.customer_type, COUNT(*) AS line_count, SUM(ii.qty) AS packs_sold,
-              i.total_amount AS gross_sales, SUM(ii.refunded_amount) AS returns_value, i.total_amount - SUM(ii.refunded_amount) AS net_sales
+      `SELECT i.id, i.invoice_no, i.invoice_date, i.status, i.payment_mode, c.customer_name, c.customer_type, COUNT(ii.id) AS line_count, COALESCE(SUM(ii.qty), 0) AS packs_sold,
+              i.total_amount AS gross_sales, COALESCE(SUM(ii.refunded_amount), 0) AS returns_value, i.total_amount - COALESCE(SUM(ii.refunded_amount), 0) AS net_sales
          ${from} GROUP BY i.id, i.invoice_no, i.invoice_date, i.status, i.payment_mode, i.total_amount, c.customer_name, c.customer_type ORDER BY i.invoice_date DESC, i.id DESC LIMIT ? OFFSET ?`, [...a, limit, offset]);
     return { group, items, page, limit, total, total_pages: Math.max(Math.ceil(total / limit), 1), totals: await totals() };
   }

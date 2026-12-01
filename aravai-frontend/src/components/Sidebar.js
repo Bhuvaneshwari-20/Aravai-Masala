@@ -33,9 +33,17 @@ export default function Sidebar({ navRef, current }) {
   const homeOn = current === 'Home';
 
   // dropdown sections: until a label is clicked, only the section that holds the current page is open
-  const [open, setOpen] = useState({});
-  const isOpen = (g) => (open[g.title] === undefined ? g.items.some(isActive) : open[g.title]);
-  const toggle = (g) => setOpen((p) => ({ ...p, [g.title]: !isOpen(g) }));
+// All sections are expanded by default
+const [open, setOpen] = useState({});
+
+const isOpen = (g) =>
+  open[g.title] === undefined ? true : open[g.title];
+
+const toggle = (g) =>
+  setOpen((p) => ({
+    ...p,
+    [g.title]: !isOpen(g),
+  }));
 
   // active row = soft saffron highlight with a saffron marker
   const Row = ({ on, icon, label, soon, onPress, chevron }) => (

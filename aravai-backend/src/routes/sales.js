@@ -55,6 +55,8 @@ router.put('/deliveries/:id/status', authorize('sales', 'edit'), c.setDeliverySt
 // invoices (service-level shape)
 router.post('/invoices', authorize('sales', 'create'), c.createInvoice);
 router.get('/invoices/:id', authorize('sales', 'view'), c.getInvoice);
+router.get('/invoices/:id/material-check', anyView('sales', 'batching', 'purchase'), c.invoiceMaterialCheck);
+router.post('/invoices/:id/indent', authorize('purchase', 'create'), c.createIndentForInvoice);   // same permission as a normal Indent
 router.post('/invoices/:id/cancel', authorize('sales', 'delete'), c.cancelInvoice);
 
 // sales as the app uses them: GET /sales, POST /sales, GET /sales/:id (numeric id only, kept last)

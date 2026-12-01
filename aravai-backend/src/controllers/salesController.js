@@ -5,6 +5,8 @@ const compat = require('../services/salesCompatService');
 const deliveries = require('../services/salesDeliveryService');
 const reqs = require('../services/salesRequirementService');
 const wrap = require('../utils/asyncWrap');
+const { pool } = require('../config/db');
+const v = require('../utils/validate');
 
 // dashboard + reports
 exports.dashboard = wrap((req) => reports.dashboard(req.query));
@@ -28,6 +30,10 @@ exports.monthlyCsv = async (req, res, next) => {
 
 // sales packing requirements waiting for production (Batching + Packing screens)
 exports.productionRequirements = wrap((req) => reqs.list(req.query));
+// raw material of one invoice: required / available / shortage per ingredient (live, so it shows the stock after a GRN)
+exports.invoiceMaterialCheck = wrap((req) => reqs.invoiceMaterialCheck(pool, v.toId(req.params.id, 'invoice')));
+// Indent for the materials the user selected (body.material_ids) - exact shortage only
+exports.createIndentForInvoice = wrap((req) => reqs.createIndent(req.params.id, req.body, req.user, req.ip), 201);
 
 // lookups, customers / agencies
 exports.lookups = wrap(() => compat.lookups());

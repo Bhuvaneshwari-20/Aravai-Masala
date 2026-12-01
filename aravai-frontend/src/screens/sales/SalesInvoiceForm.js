@@ -58,15 +58,6 @@ function Card({ title, right, children, style, boxed }) {
   );
 }
 
-// read-only box (phone / GSTIN come from the selected customer)
-function ReadBox({ text, placeholder }) {
-  return (
-    <View style={s.roBox}>
-      <Text style={[s.roText, !text && { color: '#9AA8A0', fontWeight: '600' }]} numberOfLines={1}>{text || placeholder}</Text>
-    </View>
-  );
-}
-
 export default function SalesInvoiceForm({ visible = false, onClose, refreshKey = 0 }) {
   const active = visible;
   const { can } = useAuth();
@@ -144,15 +135,8 @@ export default function SalesInvoiceForm({ visible = false, onClose, refreshKey 
     else setLine(l.key, { product_id: null, kg: '', packs: [blankPack()] });
   };
 
-  // most packets of this size that still fit into the required KG (other sizes of the product already count)
-  const maxPacks = (l, pk, x) => {
-    const w = Number(x?.weight_grams || 0);
-    if (!(w > 0)) return Infinity;
-    const targetG = Math.round(num(l.kg) * 1000);
-    const othersG = l.packs.filter((z) => z.key !== pk.key)
-      .reduce((a, z) => a + (skuById[z.rid] ? Math.floor(num(z.q)) * Number(skuById[z.rid].weight_grams || 0) : 0), 0);
-    return Math.max(Math.floor((targetG - othersG) / w), 0);
-  };
+  // no limit: the customer may ask for any quantity. What stock cannot cover goes to production.
+  const maxPacks = () => Infinity;
   // Packing qty typed on a row. The packed KG of the product can never go above its required KG:
   // anything over the limit is cut down to the most packets that still fit.
   const setQ = (lkey, pkey, v) => {
@@ -162,8 +146,7 @@ export default function SalesInvoiceForm({ visible = false, onClose, refreshKey 
     let val = String(v ?? '').replace(/\D/g, '');
     if (val !== '') {
       const x = skuById[pk.rid];
-      if (!(num(l.kg) > 0)) { val = ''; toast('Enter the required KG first'); }
-      else if (!x) { val = ''; toast('Select the packing size first'); }
+     if (!x) { val = ''; toast('Select the packing size first'); }
       else {
         const mx = maxPacks(l, pk, x);
         if (Number(val) > mx) {
@@ -180,7 +163,12 @@ export default function SalesInvoiceForm({ visible = false, onClose, refreshKey 
     if (!pk) return;
     let q = pk.q;
     const x = skuById[rid];
-    if (q !== '' && x) { const mx = maxPacks(l, pk, x); if (Number(q) > mx) q = mx > 0 ? String(mx) : ''; }
+    const w = Number(x?.weight_grams || 0);
+    if (q === '' && w > 0 && num(l.kg) > 0) {
+      const othersG = l.packs.filter((z) => z.key !== pk.key).reduce((a, z) => a + (skuById[z.rid] ? Math.floor(num(z.q)) * Number(skuById[z.rid].weight_grams || 0) : 0), 0);
+      const fit = Math.floor((Math.round(num(l.kg) * 1000) - othersG) / w);
+      if (fit > 0) q = String(fit);
+    }
     setPack(lkey, pkey, { rid, r: null, q });
   };
   const setR = (lkey, pkey, v) => setPack(lkey, pkey, { r: v });
@@ -238,7 +226,6 @@ export default function SalesInvoiceForm({ visible = false, onClose, refreshKey 
       const le = { rows: {} };
       const c = calc[i];
       if (!l.product_id) le.product = 'Select the product';
-      if (!(num(l.kg) > 0)) le.kg = 'Enter the required KG';
       if (l.product_id) {
         c.rows.forEach((r) => {
           const re = {};
@@ -251,14 +238,6 @@ export default function SalesInvoiceForm({ visible = false, onClose, refreshKey 
         });
         if (!c.rows.some((r) => r.packs > 0)) {
           le.packs = 'Enter the packing size and quantity for at least one row.';
-        } else if (num(l.kg) > 0 && !Object.keys(le.rows).length) {
-          // the packed KG must be exactly the required KG, not less and not more
-          const d = r3(c.assignedKg - c.target);
-          if (Math.abs(d) > EPS) {
-            le.match = d < 0
-              ? `Packed ${kgText(c.assignedKg)} of ${kgText(c.target)}. Still ${kgText(-d)} to pack.`
-              : `Packed ${kgText(c.assignedKg)} is ${kgText(d)} more than the required ${kgText(c.target)}.`;
-          }
         }
       }
       if (le.product || le.kg || le.packs || le.match || Object.keys(le.rows).length) e.lines[i] = le;
@@ -322,6 +301,13 @@ export default function SalesInvoiceForm({ visible = false, onClose, refreshKey 
       {done.shortKg > 0
         ? <Text style={[s.doneHint, { color: COLORS.warn }]}>{`Production required: ${fmt(done.shortPacks)} packs (${kgText(done.shortKg)}). It now shows in Batching.`}</Text>
         : <Text style={s.doneHint}>Payment will be recorded when the goods are delivered.</Text>}
+      {done.raw_material && done.raw_material.state === 'SHORT' && (
+        <Text style={[s.doneHint, { color: COLORS.warn }]}>
+          {`Raw material short: ${done.raw_material.shortages.map((m) => `${m.name} ${nText(m.shortage)} kg`).join(', ')}. `}
+          {done.raw_material.indent ? `Indent ${done.raw_material.indent.indent_no} sent to the Manager.` : 'The Indent could not be raised automatically, create it in Production Workflow.'}
+        </Text>
+      )}
+      {done.raw_material && done.raw_material.state === 'OK' && <Text style={[s.doneHint, { color: COLORS.ok }]}>Raw material is available. The batch can be created in Batching.</Text>}
       <View style={s.doneBtns}>
         <Btn icon="receipt" label="View invoice" onPress={() => setViewId(done.id)} style={s.doneBtn} />
         <Btn icon="printer-outline" label="Print" onPress={async () => { try { if (!(await printInvoice(done.id))) toast('Printing is available in the web app'); } catch (e) { toast(errMsg(e)); } }} style={s.doneBtn} />
@@ -338,8 +324,8 @@ export default function SalesInvoiceForm({ visible = false, onClose, refreshKey 
   const hintOf = (c) => {
     const over = c.assignedKg > c.target + EPS;
     const under = c.target > 0 && c.assignedKg < c.target - EPS;
-    const text = `Packed ${nText(c.assignedKg)} of ${nText(c.target)} KG${over ? ' – exceeds required' : under ? ` – ${nText(r3(c.target - c.assignedKg))} KG still to pack` : c.target > 0 ? ' ✓' : ''}`;
-    const color = over ? COLORS.danger : under ? COLORS.warn : c.target > 0 ? COLORS.ok : COLORS.textSoft;
+   const text = `Packs total ${nText(c.assignedKg)} KG of ${nText(c.target)} KG`;
+    const color = COLORS.textSoft;
     return { text, color };
   };
   // ---- cells of one packing row (shared by the table and the phone layout) ----
@@ -350,13 +336,13 @@ export default function SalesInvoiceForm({ visible = false, onClose, refreshKey 
     const h = hintOf(c);
     return (
       <View>
-        <Box numeric align="left" value={l.kg} onChange={(v) => setLine(l.key, { kg: v })} placeholder="e.g. 15" error={le.kg} />
-        <Text style={[s.kgHint, { color: h.color }]}>{h.text}</Text>
+        <Box numeric align="left" value={l.kg} onChange={(v) => setLine(l.key, { kg: v })} placeholder="e.g. 15" />
+        {c.target > 0 && <Text style={[s.kgHint, { color: h.color }]}>{h.text}</Text>}
       </View>
     );
   };
   const sizeCell = (l, r, re) => (
-    <MiniSelect value={r.rateId} options={sizeOptions(l, r.p)} onChange={(v) => setSize(l.key, r.p.key, v)} placeholder="Size" title="packing size" error={re.size} />
+    <MiniSelect value={r.rateId} options={sizeOptions(l, r.p)} onChange={(v) => setSize(l.key, r.p.key, v)} placeholder="Select / search size" title="packing size" error={re.size} searchable />
   );
   const qtyCell = (l, r, re, le, c) => {
     const remKg = r3(c.target - (c.assignedKg - r.reqKg));
@@ -365,7 +351,7 @@ export default function SalesInvoiceForm({ visible = false, onClose, refreshKey 
     return (
       <View>
         <Box digits align="center" value={r.p.q} onChange={(v) => setQ(l.key, r.p.key, v)} placeholder="0" error={!!re.qty || !!le.match || !!le.packs} />
-        {!r.packs && fill > 0 && (
+        {false && !r.packs && fill > 0 && (
           <Pressable onPress={() => setQ(l.key, r.p.key, String(fill))} hitSlop={6} style={{ marginTop: 5 }}>
             <Text style={s.link}>{`Use for remaining ${kgText(remKg)}`}</Text>
           </Pressable>
@@ -435,7 +421,7 @@ export default function SalesInvoiceForm({ visible = false, onClose, refreshKey 
           const re = le.rows?.[r.p.key] || {};
           return (
             <View key={r.p.key} style={s.pRowD}>
-              <View style={[s.pc, { flex: 1.2 }]}>{first ? <><Text style={s.sLabel}>Required (KG)</Text>{kgCell(l, le, c)}</> : null}</View>
+              <View style={[s.pc, { flex: 1.2 }]}>{first ? <><Text style={s.sLabel}>Total (KG)</Text>{kgCell(l, le, c)}</> : null}</View>
               <View style={[s.pc, { flex: 1.1 }]}><Text style={s.sLabel}>Packing size</Text>{sizeCell(l, r, re)}</View>
               <View style={[s.pc, { flex: 1 }]}><Text style={s.sLabel}>Packing qty (Nos)</Text>{qtyCell(l, r, re, le, c)}</View>
               <View style={[s.pc, { flex: 1.4 }]}><Text style={s.sLabel}>Available stock (Nos)</Text>{stockCell(r)}</View>
@@ -460,7 +446,7 @@ export default function SalesInvoiceForm({ visible = false, onClose, refreshKey 
     return (
       <View key={l.key} style={s.pCard}>
         <Field label={`Product${lines.length > 1 ? ` ${i + 1}` : ''}`} req error={le.product}>{productCell(l, le)}</Field>
-        <Field label="Required (KG)" req error={le.kg}>{kgCell(l, le, c)}</Field>
+        <Field label="Total (KG)">{kgCell(l, le, c)}</Field>
         {c.rows.map((r, ri) => {
           const re = le.rows?.[r.p.key] || {};
           return (
@@ -506,8 +492,6 @@ export default function SalesInvoiceForm({ visible = false, onClose, refreshKey 
               <MiniSelect value={customerId} options={customerOptions} onChange={(v) => { setCustomerId(v); setErrors((p) => ({ ...p, customer: undefined })); }}
                 placeholder="Select customer" title="customer / agency" error={errors.customer} searchable />
             </Field>
-            <Field label="Phone Number" style={c1(false)}><ReadBox text={String(cust?.mobile || '').trim()} placeholder={cust ? 'Not added for this customer' : 'Auto-filled'} /></Field>
-            <Field label="GSTIN (Optional)" style={c1(true)}><ReadBox text={String(cust?.gst_number || '').trim().toUpperCase()} placeholder={cust ? 'Not added for this customer' : 'Auto-filled'} /></Field>
           </View>
 
           <View style={[grid, { marginTop: 4 }]}>
@@ -611,7 +595,7 @@ export default function SalesInvoiceForm({ visible = false, onClose, refreshKey 
         {body}
       </ModalShell>
       <ConfirmDialog visible={confirm} busy={saving} title="Save this invoice?" confirmText="Save Invoice"
-        message={`${cust ? cust.name : ''} · ${fmt(allocPacks)} packets (${kgText(allocKg)}) · ${money(gross)}.${adv > 0 ? ` Advance ${money(adv)}, balance ${money(balance)}.` : ''}${shortPacks > 0 ? ` Production required: ${fmt(shortPacks)} packs (${kgText(shortKg)}), sent to Batching, not invoiced.` : ''} Finished goods stock will be reduced automatically.`}
+        message={`${cust ? cust.name : ''} · ${fmt(allocPacks)} packets (${kgText(allocKg)}) · ${money(gross)}.${adv > 0 ? ` Advance ${money(adv)}, balance ${money(balance)}.` : ''}${shortPacks > 0 ? ` Production required: ${fmt(shortPacks)} packs (${kgText(shortKg)}), sent to Batching, not invoiced. Raw material is checked and an Indent is raised if it is short.` : ''} Finished goods stock will be reduced automatically.`}
         onConfirm={save} onCancel={() => setConfirm(false)} />
       <FgStockCardModal visible={!!stockSku} sku={stockSku} onDismiss={() => setStockSku(null)} />
       <SalesDetailModal visible={viewId !== null} id={viewId} onDismiss={() => setViewId(null)} />

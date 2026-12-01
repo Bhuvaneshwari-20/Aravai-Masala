@@ -10,6 +10,7 @@ export const ICON = {
   "mesh": "grid",
   "recipe": "book-open-variant",
   "ingredient": "shaker-outline",
+  "production_prep": "clipboard-check-outline",
   "batching": "scale-balance",
   "filtering": "filter-variant",
   "roasting": "fire",

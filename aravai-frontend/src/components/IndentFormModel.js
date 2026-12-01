@@ -34,7 +34,8 @@ const Pair = ({ children }) => (
 );
 
 // Admin: new indent (or edit). Pick material -> stock shows -> required qty + date -> "Add line" (repeat) -> Save.
-export default function IndentFormModal({ visible, indent, onDismiss, onSaved }) {
+// prefill (optional, new indent only) = { lines: [...], remarks } : materials picked in another screen (e.g. the shortage materials ticked in Batching)
+export default function IndentFormModal({ visible, indent, prefill, onDismiss, onSaved }) {
   const materials = useOptions('/materials', { active: 'true' },
     (m) => ({ value: m.id, label: m.material_name, stock: Number(m.current_stock) || 0, unit: m.unit || 'KG' }), visible);
   const [indentNo, setIndentNo] = useState('');
@@ -49,14 +50,14 @@ export default function IndentFormModal({ visible, indent, onDismiss, onSaved })
   useEffect(() => {
     if (!visible) return;
     setLine(EMPTY_LINE); setErrors({}); setErr(''); setSaving(false);
-    setRemarks(indent?.remarks || '');
+    setRemarks(indent?.remarks || (!indent && prefill && prefill.remarks) || '');
     setIndentDate(indent ? String(indent.indent_date).slice(0, 10) : todayStr());
     setIndentNo(indent ? indent.indent_no : '');
     setLines(indent ? indent.items.map((i) => ({
       material_id: i.material_id, name: i.material_name, specification: i.specification || '',
       required_qty: String(Number(i.required_qty)), required_date: String(i.required_date).slice(0, 10),
       unit: i.unit, available: Number(i.available_qty),
-    })) : []);
+    })) : (prefill && prefill.lines ? prefill.lines.map((l) => ({ ...l })) : []));
     if (!indent) api.get('/indents/next-no').then((r) => setIndentNo(r.data.data.indent_no)).catch(() => setIndentNo(''));
   }, [visible]);
 
