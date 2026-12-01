@@ -169,9 +169,17 @@ export default function SalesCustomersTab({ active, onChanged }) {
             <View style={{ flexDirection: 'row', marginBottom: 10 }}><TypePill type={view.customer_type} /><View style={{ width: 8 }} /><StatusPill on={!!view.is_active} /></View>
             <KV label="Contact person" value={view.contact_person || '-'} />
             <KV label="Mobile" value={view.mobile || '-'} />
-            <KV label="City" value={view.city || '-'} />
+            <KV label="Email" value={view.email || '-'} />
             <KV label="GSTIN" value={view.gst_number || '-'} />
+            <KV label="PAN" value={view.pan_number || '-'} />
+            <KV label="City" value={view.city || '-'} />
+            <KV label="State" value={view.state || '-'} />
+            <KV label="Pincode" value={view.pincode || '-'} />
             <KV label="Address" value={view.address || '-'} />
+            <KV label="Credit days" value={view.credit_days ? `${view.credit_days} days` : '-'} />
+            <KV label="Credit limit" value={view.credit_limit ? money(view.credit_limit) : '-'} />
+            <KV label="Opening balance" value={money(view.opening_balance || 0)} />
+            {!!view.notes && <KV label="Notes" value={view.notes} />}
             <KV label="Invoices" value={fmt(view.invoice_count || 0)} />
             <KV label="Total sales" value={money(view.total_sales || 0)} bold />
             {!!view.created_at && <KV label="Added on" value={niceDate(String(view.created_at).slice(0, 10))} />}

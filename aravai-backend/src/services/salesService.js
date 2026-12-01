@@ -6,6 +6,7 @@ const AppError = require('../utils/AppError');
 const v = require('../utils/validate');
 const h = require('../utils/productionHelpers');
 const stock = require('../utils/salesStock');
+const reqs = require('./salesRequirementService');   // production requirements of the invoice (Sales -> Batching)
 
 const MAX_LINES = 100;
 const PAY_MODES = ['CASH', 'UPI', 'BANK', 'CREDIT'];
@@ -129,6 +130,7 @@ function cleanInvoice(b) {
     d.payment_mode = d.payment_mode.toUpperCase();
     if (!PAY_MODES.includes(d.payment_mode)) throw new AppError(`Payment mode must be one of ${PAY_MODES.join(', ')}`);
   }
+  d.requirements = reqs.clean(b.requirements);   // product + pack size + required packs, sent by Sales Entry (optional)
   if (!Array.isArray(b.items) || !b.items.length) throw new AppError('Add at least one product to the invoice');
   if (b.items.length > MAX_LINES) throw new AppError(`An invoice can have at most ${MAX_LINES} lines`);
   d.items = b.items.map((i, n) => {
@@ -183,7 +185,9 @@ async function createInvoice(body, userId, ip) {
       if (it.rate * it.qty < out.cost) warnings.push(`${r.sku_code}: selling below cost (sale ${amount}, cost ${out.cost})`);
       lines[it.idx] = { id: li.insertId, sku_code: r.sku_code, qty: it.qty, rate: it.rate, amount, batches: out.allocations.map((a) => ({ batch_no: a.batch_no, qty: a.qty })) };
     }
-    const result = { id: inv.insertId, invoice_no: invoiceNo, invoice_date: d.invoice_date, customer: cust.customer_name, total_qty: totalQty, total_amount: total, items: lines, warnings };
+    // production requirements go to Batching in the same transaction as the invoice: both are saved, or neither
+    const requirements = await reqs.recordForInvoice(conn, { invoiceId: inv.insertId, requirements: d.requirements, userId });
+    const result = { id: inv.insertId, invoice_no: invoiceNo, invoice_date: d.invoice_date, customer: cust.customer_name, total_qty: totalQty, total_amount: total, items: lines, warnings, requirements };
     await audit({ userId, action: 'CREATE', table: 'sales_invoices', recordId: inv.insertId, newValues: result, ip }, conn);
     return result;
   });
@@ -233,6 +237,7 @@ async function cancelInvoice(id, body, userId, ip) {
       await stock.restoreToStock(conn, { invoiceItemId: it.id, qty: it.qty, date: today, source: 'CANCEL', invoiceId: iid, ref: inv.invoice_no, userId, label: `Cancelled ${inv.invoice_no}` });
     }
     await conn.query(`UPDATE sales_invoices SET status='CANCELLED', cancelled_at=NOW(), cancelled_by=?, cancel_reason=? WHERE id=?`, [userId, reason, iid]);
+    await reqs.cancelForInvoice(conn, iid);   // its production requirements leave the Batching list (batches already made are not touched)
     await audit({ userId, action: 'STATUS_CHANGE', table: 'sales_invoices', recordId: iid, oldValues: { status: 'ACTIVE' }, newValues: { status: 'CANCELLED', reason }, ip }, conn);
     return { id: iid, invoice_no: inv.invoice_no, status: 'CANCELLED' };
   });

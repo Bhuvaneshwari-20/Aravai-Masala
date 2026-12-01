@@ -18,6 +18,7 @@ import InfoCard, { CardList, InfoLine, InfoStats, ChevronDot, useCardCols } from
 import LoadingView from '../../components/LoadingView';
 import EmptyView from '../../components/EmptyView';
 import ConfirmDialog from '../../components/ConfirmDialog';
+import { fetchRequirements, linksByBatch, pct } from '../../salesRequirements';
 import { COLORS, fmt } from '../../theme';
 
 // Packing, shown like Blending / Grinding: one card per batch + status chips + History tab.
@@ -62,7 +63,7 @@ const ProgressBar = ({ pct, color }) => <View style={s.pbTrack}><View style={[s.
 const pctOf = (g) => (g.output_kg > 0 ? Math.round((g.packed_kg / g.output_kg) * 100) : 0);
 
 /* ------------------------------ batch card (list) ------------------------------ */
-function BatchCard({ g, canAdd, onForm, onPage, canClose, onClose }) {
+function BatchCard({ g, canAdd, onForm, onPage, canClose, onClose, links }) {
     const accent = accentOf(g.status);
   const tint = accent === COLORS.border ? COLORS.primary : accent;
   const leftover = g.status === 'COMPLETED' && g.left_kg > 0.001;
@@ -88,6 +89,13 @@ function BatchCard({ g, canAdd, onForm, onPage, canClose, onClose }) {
         <ProgressBar pct={pctOf(g)} color={tint} />
         <Text style={s.pbText}>{g.status === 'WAITING' ? g.reason : `${fmt(g.packed_kg)} of ${fmt(g.output_kg)} kg packed`}</Text>
       </View>
+      {(links || []).map((l) => (
+        <View key={`${l.requirement_id}`} style={s.reqBox}>
+          <Text style={s.reqTitle} numberOfLines={1}>{`Sales: ${l.product_name} · ${l.packing_size_label}`}</Text>
+          <ProgressBar pct={pct(l.packed, l.planned)} color={l.pending > 0 ? COLORS.warn : COLORS.ok} />
+          <Text style={[s.pbText, { color: l.pending > 0 ? COLORS.warn : COLORS.ok }]}>{`Packed ${fmt(l.packed)} of ${fmt(l.planned)} packs · ${l.pending > 0 ? `${fmt(l.pending)} pending` : 'done'}`}</Text>
+        </View>
+      ))}
       <Row icon="weight-kilogram" label="Blended quantity" value={`${fmt(g.output_kg)} kg`} strong />
       {g.status === 'COMPLETED'
         ? <Row icon="check-all" label={leftover ? 'Left unpacked' : 'Packing'} value={leftover ? `${fmt(g.left_kg)} kg` : 'Done'} color={leftover ? COLORS.warn : COLORS.ok} strong />
@@ -219,6 +227,8 @@ export default function PackingListScreen() {
   const [selBatch, setSelBatch] = useState(null);       // batch opened (null = list of batches)
   const [formBatch, setFormBatch] = useState(undefined); // undefined = form closed, null = open with no batch, number = open with that batch
   const [detailId, setDetailId] = useState(null);       // packing entry opened in the details view
+  const [reqs, setReqs] = useState([]);              // sales requirements (packed / pending packs per batch)
+  const [formRate, setFormRate] = useState(null);     // pack size to pre-select when the form is opened from a batch card
   const [bump, setBump] = useState(0);                  // re-loads the entries lists after a save
 
 
@@ -229,11 +239,18 @@ export default function PackingListScreen() {
       const r = await api.get('/packing/queue', { params: { search: dSearch || undefined } });
       setData(r.data.data); setError('');
     } catch (e) { if (!quiet) setError(errMsg(e)); }
+    fetchRequirements().then(setReqs).catch(() => {});   // optional: packing works without it
   }, [dSearch]);
   useEffect(() => { setData(null); load(false); }, [load]);
   useFocusEffect(useCallback(() => { load(true); }, [load]));
   useEffect(() => { const t = setInterval(() => load(true), 20000); return () => clearInterval(t); }, [load]);   // other users' changes
 
+  const links = useMemo(() => linksByBatch(reqs), [reqs]);
+  const openForm = (g) => {
+    const pend = (links[g.batch_id] || []).filter((l) => l.pending > 0);
+    setFormRate(pend.length === 1 ? pend[0].packing_rate_id : null);   // several pending sizes: the operator picks
+    setFormBatch(g.batch_id);
+  };
   const batchList = useMemo(() => (data ? data.items.filter((g) => status === 'ALL' || g.status === status) : []), [data, status]);
   const detail = selBatch && data ? data.items.find((g) => g.batch_id === selBatch) || null : null;
   useEffect(() => { if (selBatch && data && !data.items.some((g) => g.batch_id === selBatch)) setSelBatch(null); });   // batch left the board: back to the list
@@ -260,7 +277,7 @@ export default function PackingListScreen() {
     const bid = formBatch;
     setFormBatch(undefined); setBump((n) => n + 1); load(true);
     if (bid) { setSelBatch(bid); setStatus('ALL'); }
-    toast(closed ? 'Packing saved. Batch completed' : 'Packing saved');
+    toast(closed ? 'Packing saved. Batch completed. Finished goods stock updated' : 'Packing saved. Finished goods stock updated');
   };
 
   return (
@@ -288,12 +305,12 @@ export default function PackingListScreen() {
                 <CardList {...grid} key={`batches-${status}-${grid.cols}`} data={batchList} keyExtractor={(g) => `b${g.batch_id}`}
                   refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(true); setRefreshing(false); }} colors={[COLORS.primary]} />}
                   ListEmptyComponent={<EmptyView icon="📫" message={`No batches ${status === 'ALL' ? 'yet' : 'with this status'}. Batches appear here after Blending.`} />}
-                  renderItem={(g) => <BatchCard g={g} canAdd={canAddTo(g)} canClose={canCloseBatch(g)} onClose={() => setCloseFor(g)} onForm={() => setFormBatch(g.batch_id)} onPage={() => { setSelBatch(g.batch_id); setStatus('ALL'); }} />} />              
+                  renderItem={(g) => <BatchCard g={g} canAdd={canAddTo(g)} canClose={canCloseBatch(g)} onClose={() => setCloseFor(g)} onForm={() => openForm(g)} links={links[g.batch_id]} onPage={() => { setSelBatch(g.batch_id); setStatus('ALL'); }} />} />              
               )}
       </Container>
 
       <PackingDetailModal visible={detailId !== null} id={detailId} onDismiss={() => setDetailId(null)} />
-      <PackingFormModal visible={formBatch !== undefined} initialBatchId={formBatch || null} onDismiss={() => setFormBatch(undefined)} onSaved={saved} />
+      <PackingFormModal visible={formBatch !== undefined} initialBatchId={formBatch || null} initialRateId={formRate} links={links[formBatch] || []} onDismiss={() => setFormBatch(undefined)} onSaved={saved} />
           <ConfirmDialog visible={!!closeFor} busy={closing} title="Complete this batch?" confirmText="Yes, complete"
         message={closeFor ? `${closeFor.batch_no}: ${fmt(closeFor.left_kg)} kg powder is left. It will be counted as wastage and the batch will be marked as packing completed.` : ''}
         onConfirm={closeNow} onCancel={() => setCloseFor(null)} />
@@ -339,6 +356,8 @@ const s = StyleSheet.create({
   byLine: { fontSize: 11.5, fontWeight: '600', color: COLORS.grey, marginTop: 8, marginLeft: 2 },
 foot: { marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: COLORS.line },
 viewLinkRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-end', marginTop: 6 },
+  reqBox: { backgroundColor: '#FFF8EC', borderRadius: 10, padding: 10, marginTop: 8 },
+  reqTitle: { fontSize: 12.5, fontWeight: '800', color: COLORS.text, marginBottom: 6 },
   addHint: { flexDirection: 'row', alignItems: 'center' },
   addHintText: { marginLeft: 5, fontSize: 12.5, fontWeight: '800', color: COLORS.green },
   viewLink: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', marginTop: 4 },

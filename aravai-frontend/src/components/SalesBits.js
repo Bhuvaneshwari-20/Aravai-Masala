@@ -24,9 +24,9 @@ export function Panel({ title, icon, right, children, style, bodyStyle }) {
 }
 
 // Responsive grid of StatCards. items: [{ icon, color, value, label, hint }]
-export function KpiGrid({ items, min = 210, phoneMin = 150 }) {
+export function KpiGrid({ items, min = 210, phoneMin = 150, max = 6 }) {
   const { isPhone } = useLayout();
-  const { cols, gap, pad } = useCardCols({ min, phoneMin });
+  const { cols, gap, pad } = useCardCols({ min, phoneMin, max });
   return (
     <View style={{ paddingHorizontal: pad - gap / 2, flexDirection: 'row', flexWrap: 'wrap' }}>
       {items.map((it) => (

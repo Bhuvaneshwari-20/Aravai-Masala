@@ -1,60 +1,78 @@
-import React, { useCallback, useState } from 'react';
-import { View, Pressable, StyleSheet, TextInput, ScrollView } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { View, Pressable, StyleSheet, TextInput, Switch } from 'react-native';
 import { Text } from 'react-native-paper';
 import { MaterialCommunityIcons as MCI } from '@expo/vector-icons';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useNavigation } from '@react-navigation/native';
 import api, { errMsg } from '../../api';
 import { useAuth } from '../../AuthContext';
 import { useUi } from '../../ui';
+import ModalShell from '../../components/ModalShell';
 import LoadingView from '../../components/LoadingView';
 import EmptyView from '../../components/EmptyView';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import SalesDetailModal from '../../components/SalesDetailModal';
 import FgStockCardModal from '../../components/FgStockCardModal';
-import { Panel } from '../../components/SalesBits';
 import { MiniSelect, Box, DateBox, Field, Btn, Chip } from '../../components/SalesInputs';
 import { ErrorBox, InfoBox, todayStr } from '../../components/FormBits';
 import useLayout from '../../hooks/useLayout';
 import { DATE_RE, nextKey, num } from '../../productionUtils';
-import { CUSTOMER_TYPES, profitColor, r2, typeLabel } from './salesUtils';
+import { r2, typeLabel } from './salesUtils';
 import printInvoice from './printInvoice';
-import { COLORS, SHADOW, fmt, money } from '../../theme';
+import { COLORS, fmt, money } from '../../theme';
 
-// Invoice tab of New Sales Entry: one invoice, many products / SKUs.
-//  - Invoice no is generated automatically (GET /sales/next-invoice-no previews it, the server assigns the real number on save).
-//  - A new customer is added right here, inside the invoice.
-//  - Every SKU shows the FINISHED GOODS stock (packs + kg); asking for more than is in stock shows how much is short.
-//  - Payment is NOT taken here: cash / UPI / bank is recorded when the goods are delivered (Sales Delivery).
+// "Add Invoice - Sales Order" popup (opened from the Add Invoice button of New Sales Entry; renders its own ModalShell, like New Batch).
+// Layout: green / white cards  ->  1. Customer Details   2. Product & Packing Details (table)   3. Advance Payment   + Notes.
+//   1. Customer: customer dropdown (phone + GSTIN auto-filled from the customer), invoice no / date.
+//   2. Table, one block per product:  S.No | Product | Required KG | Packing size | Packing qty | Available stock | Rate | Delete
+//      "+ Packing size" adds another size row for the same product (10 g x 10, 20 g x 50 ...).
+//      RULE: the packed KG of a product must EXACTLY equal its required KG.
+//        - typing more packets than the required KG allows is capped automatically
+//        - saving with less (or more) packed KG than required is blocked
+//      Stock status per row: Available / Insufficient. Short stock = "to produce", only the stock allocation is invoiced.
+//   3. Advance payment (toggle; date + reference for UPI / Bank).
 // GET /sales/lookups -> { customers, skus }   POST /sales/customers   POST /sales -> { id, invoice_no, total_amount }
-const blankLine = () => ({ key: nextKey(), product_id: null, rate_id: null, qty: '', rate: '' });
-const blankCust = () => ({ name: '', type: 'CUSTOMER', mobile: '', city: '', address: '', gst: '' });
-const money2 = (v) => Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const kgText = (v) => `${Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })} kg`;
+// line = { key, product_id, kg, packs: [{ key, rid (packing_rate_id), q (packets), r (rate, null = default) }] }
+
+// colours of this screen come from the app theme (COLORS)
+const G = { g: COLORS.primary, gd: COLORS.primaryDark, gs: COLORS.primarySoft, line: COLORS.border, ro: COLORS.greyBg };
+const PAY = [['CASH', 'Cash', 'cash'], ['UPI', 'UPI', 'cellphone'], ['BANK', 'Bank Transfer', 'bank-outline']];
+const EPS = 0.0005;
+
+const blankPack = () => ({ key: nextKey(), rid: null, q: '', r: null });
+const blankLine = () => ({ key: nextKey(), product_id: null, kg: '', packs: [blankPack()] });
+const r3 = (n) => Math.round(n * 1000) / 1000;
+const nText = (v) => Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 });
+const kgText = (v) => `${nText(v)} KG`;
 const kgOf = (x, packs) => Math.round(Number(packs || 0) * Number(x?.weight_grams || 0)) / 1000;
 
-function SumRow({ label, value, color, bold }) {
+// flat section: small caps title, content below (same look as the Sales Orders popup)
+function Card({ title, right, children, style, boxed }) {
   return (
-    <View style={s.sumRow}>
-      <Text style={s.sumLabel}>{label}</Text>
-      <Text style={[s.sumValue, bold && { fontWeight: '900' }, color && { color }]}>{value}</Text>
+    <View style={[s.card, style]}>
+      <View style={s.cardHead}>
+        <Text style={s.cardTitle}>{title}</Text>
+        {right || null}
+      </View>
+      <View style={boxed ? s.cardBox : null}>{children}</View>
     </View>
   );
 }
 
-function Mini({ label, children, style }) {
+// read-only box (phone / GSTIN come from the selected customer)
+function ReadBox({ text, placeholder }) {
   return (
-    <View style={[s.mini, style]}>
-      <Text style={s.miniLabel}>{label}</Text>
-      {children}
+    <View style={s.roBox}>
+      <Text style={[s.roText, !text && { color: '#9AA8A0', fontWeight: '600' }]} numberOfLines={1}>{text || placeholder}</Text>
     </View>
   );
 }
 
-export default function SalesInvoiceForm({ active = true, refreshKey = 0 }) {
+export default function SalesInvoiceForm({ visible = false, onClose, refreshKey = 0 }) {
+  const active = visible;
   const { can } = useAuth();
   const { toast } = useUi();
   const nav = useNavigation();
-  const { isWide, isPhone } = useLayout();
+  const { isPhone } = useLayout();
   const [lk, setLk] = useState(null);
   const [loadErr, setLoadErr] = useState('');
   const [autoNo, setAutoNo] = useState(true);       // invoice no generated by the server
@@ -63,40 +81,41 @@ export default function SalesInvoiceForm({ active = true, refreshKey = 0 }) {
   const [date, setDate] = useState(todayStr());
   const [customerId, setCustomerId] = useState(null);
   const [notes, setNotes] = useState('');
+  const [advOn, setAdvOn] = useState(false);       // advance payment toggle
+  const [advance, setAdvance] = useState('');
+  const [advDate, setAdvDate] = useState(todayStr());
+  const [advMode, setAdvMode] = useState('CASH');
+  const [advRef, setAdvRef] = useState('');
   const [lines, setLines] = useState([blankLine()]);
   const [errors, setErrors] = useState({ lines: {} });
   const [confirm, setConfirm] = useState(false);
-  const [printAfter, setPrintAfter] = useState(false);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);               // double-tap guard: one tap = one invoice
   const [err, setErr] = useState('');
-  const [done, setDone] = useState(null);          // saved invoice { id, invoice_no, total_amount }
+  const [done, setDone] = useState(null);          // saved invoice { id, invoice_no, total_amount, shortKg }
   const [viewId, setViewId] = useState(null);
   const [stockSku, setStockSku] = useState(null);
-  // inline "new customer" (inside the invoice itself)
-  const [newCust, setNewCust] = useState(false);
-  const [nc, setNc] = useState(blankCust());
-  const [ncErr, setNcErr] = useState({});
-  const [ncBusy, setNcBusy] = useState(false);
-  const [ncMsg, setNcMsg] = useState('');
 
-  // stock and customers change elsewhere, so lookups reload whenever this tab / page is shown (the form itself is kept)
+  // stock and customers change elsewhere, so lookups reload every time the popup opens
   const loadLookups = useCallback(async () => {
     try { setLk((await api.get('/sales/lookups')).data.data); setLoadErr(''); } catch (e) { setLoadErr(errMsg(e)); }
   }, []);
   const loadNo = useCallback(async () => {
     try { setPreviewNo((await api.get('/sales/next-invoice-no')).data.data.invoice_no || ''); } catch (e) { setPreviewNo(''); }
   }, []);
-  useFocusEffect(useCallback(() => { if (active) { loadLookups(); loadNo(); } }, [active, refreshKey, loadLookups, loadNo]));
+  useEffect(() => { if (active) { loadLookups(); loadNo(); } }, [active, refreshKey, loadLookups, loadNo]);
 
   const skus = lk?.skus || [];
   const customers = lk?.customers || [];
+  const skuById = {};
+  skus.forEach((x) => { skuById[x.packing_rate_id] = x; });
   const customerOptions = customers.map((c) => ({
     value: c.id, short: c.name,
     label: `${c.name}${c.customer_type && c.customer_type !== 'CUSTOMER' ? ` · ${typeLabel(c.customer_type)}` : ''}${c.city ? ` · ${c.city}` : ''}`,
   }));
   const cust = customers.find((c) => c.id === customerId) || null;
 
-  // finished goods stock per product (packs and kg)
+  // finished goods stock per product (kg)
   const stockOf = {};
   skus.forEach((x) => {
     const p = stockOf[x.product_id] || (stockOf[x.product_id] = { packs: 0, kg: 0 });
@@ -109,73 +128,106 @@ export default function SalesInvoiceForm({ active = true, refreshKey = 0 }) {
     productOptions.push({ value: x.product_id, short: x.product_name, label: `${x.product_name} · ${st.packs > 0 ? `${kgText(st.kg)} in stock` : 'Out of stock'}` });
   });
   const skuOptions = (pid) => skus.filter((x) => x.product_id === pid)
-    .map((x) => ({ value: x.packing_rate_id, short: x.packing_size_label, label: `${x.packing_size_label} · ${x.sku_code} · ${fmt(x.stock_packs)} packs (${kgText(kgOf(x, x.stock_packs))})` }));
-  const stockRows = [];
-  skus.filter((x) => Number(x.stock_packs) > 0).forEach((x) => {
-    let g = stockRows.find((r) => r.product_id === x.product_id);
-    if (!g) { g = { product_id: x.product_id, name: x.product_name, items: [] }; stockRows.push(g); }
-    g.items.push(x);
-  });
-
-  const setLine = (key, patch) => setLines((p) => p.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+    .map((x) => ({ value: x.packing_rate_id, short: x.packing_size_label, label: `${x.packing_size_label} · ${fmt(x.stock_packs)} packs (${kgText(kgOf(x, x.stock_packs))})` }));
+  // sizes of the product that are not already used on another row of the same product
+  const sizeOptions = (l, p) => skuOptions(l.product_id).filter((o) => o.value === p.rid || !l.packs.some((z) => z.key !== p.key && z.rid === o.value));
   const rateFor = (x) => (x ? String(x.selling_rate ?? x.mrp ?? '') : '');
-  const pickProduct = (key, pid) => setLine(key, { product_id: pid, rate_id: null, rate: '' });
-  const pickSku = (key, rid) => setLine(key, { rate_id: rid, rate: rateFor(skus.find((k) => k.packing_rate_id === rid)) });
-  const removeLine = (key) => setLines((p) => (p.length > 1 ? p.filter((l) => l.key !== key) : p));
-  // tapping a SKU in the stock panel puts it on the first empty line (or a new one)
-  const addFromStock = (x) => {
-    const patch = { product_id: x.product_id, rate_id: x.packing_rate_id, rate: rateFor(x) };
-    setLines((p) => {
-      const empty = p.find((l) => !l.rate_id);
-      return empty ? p.map((l) => (l.key === empty.key ? { ...l, ...patch } : l)) : [...p, { ...blankLine(), ...patch }];
-    });
+
+  // ---- line / packing row updates ----
+  const setLine = (key, patch) => setLines((p) => p.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  const setPack = (lkey, pkey, patch) => setLines((p) => p.map((l) => (l.key !== lkey ? l : { ...l, packs: l.packs.map((k) => (k.key === pkey ? { ...k, ...patch } : k)) })));
+  const pickProduct = (key, pid) => setLine(key, { product_id: pid, packs: [blankPack()] });
+  const addPack = (lkey) => setLines((p) => p.map((l) => (l.key === lkey ? { ...l, packs: [...l.packs, blankPack()] } : l)));
+  const delPack = (l, pk) => {
+    if (l.packs.length > 1) setLine(l.key, { packs: l.packs.filter((z) => z.key !== pk.key) });
+    else if (lines.length > 1) setLines((p) => p.filter((z) => z.key !== l.key));
+    else setLine(l.key, { product_id: null, kg: '', packs: [blankPack()] });
   };
 
-  // ---- inline new customer ----
-  const setN = (k) => (v) => setNc((p) => ({ ...p, [k]: v }));
-  const openNewCust = () => { setNc(blankCust()); setNcErr({}); setNcMsg(''); setNewCust(true); };
-  const saveCust = async () => {
-    const e = {};
-    if (!nc.name.trim()) e.name = 'Enter the customer name';
-    if (nc.mobile && !/^[0-9]{10}$/.test(nc.mobile.trim())) e.mobile = 'Mobile must be 10 digits';
-    if (nc.gst && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(nc.gst.trim().toUpperCase())) e.gst = 'GST number is not valid';
-    setNcErr(e);
-    if (Object.keys(e).length) return;
-    setNcBusy(true); setNcMsg('');
-    try {
-      const r = await api.post('/sales/customers', {
-        customer_name: nc.name.trim(), customer_type: nc.type, mobile: nc.mobile.trim(), city: nc.city.trim(), address: nc.address.trim(), gst_number: nc.gst.trim(),
-      });
-      const c = r.data.data;
-      await loadLookups();
-      if (c?.id) { setCustomerId(c.id); setErrors((p) => ({ ...p, customer: undefined })); }
-      setNewCust(false); toast('Customer added');
-    } catch (x) { setNcMsg(errMsg(x)); }
-    setNcBusy(false);
+  // most packets of this size that still fit into the required KG (other sizes of the product already count)
+  const maxPacks = (l, pk, x) => {
+    const w = Number(x?.weight_grams || 0);
+    if (!(w > 0)) return Infinity;
+    const targetG = Math.round(num(l.kg) * 1000);
+    const othersG = l.packs.filter((z) => z.key !== pk.key)
+      .reduce((a, z) => a + (skuById[z.rid] ? Math.floor(num(z.q)) * Number(skuById[z.rid].weight_grams || 0) : 0), 0);
+    return Math.max(Math.floor((targetG - othersG) / w), 0);
   };
+  // Packing qty typed on a row. The packed KG of the product can never go above its required KG:
+  // anything over the limit is cut down to the most packets that still fit.
+  const setQ = (lkey, pkey, v) => {
+    const l = lines.find((z) => z.key === lkey);
+    const pk = l?.packs.find((z) => z.key === pkey);
+    if (!pk) return;
+    let val = String(v ?? '').replace(/\D/g, '');
+    if (val !== '') {
+      const x = skuById[pk.rid];
+      if (!(num(l.kg) > 0)) { val = ''; toast('Enter the required KG first'); }
+      else if (!x) { val = ''; toast('Select the packing size first'); }
+      else {
+        const mx = maxPacks(l, pk, x);
+        if (Number(val) > mx) {
+          val = mx > 0 ? String(mx) : '';
+          toast(`Limit reached: max ${fmt(mx)} packets of ${x.packing_size_label} for ${kgText(l.kg)}`);
+        }
+      }
+    }
+    setPack(lkey, pkey, { q: val });
+  };
+  const setSize = (lkey, pkey, rid) => {
+    const l = lines.find((z) => z.key === lkey);
+    const pk = l?.packs.find((z) => z.key === pkey);
+    if (!pk) return;
+    let q = pk.q;
+    const x = skuById[rid];
+    if (q !== '' && x) { const mx = maxPacks(l, pk, x); if (Number(q) > mx) q = mx > 0 ? String(mx) : ''; }
+    setPack(lkey, pkey, { rid, r: null, q });
+  };
+  const setR = (lkey, pkey, v) => setPack(lkey, pkey, { r: v });
 
   // ---- live figures ----
-  const wanted = {};
-  lines.forEach((l) => { if (l.rate_id) wanted[l.rate_id] = (wanted[l.rate_id] || 0) + Math.floor(num(l.qty)); });
+  // One row per packing row. Stock is allocated size by size, row by row
+  // (the same size on two product lines shares one stock).
+  const left = {};
+  skus.forEach((x) => { left[x.packing_rate_id] = Number(x.stock_packs) || 0; });
   const calc = lines.map((l) => {
-    const x = skus.find((k) => k.packing_rate_id === l.rate_id);
-    const qty = Math.floor(num(l.qty));
-    const rate = num(l.rate);
-    const amount = r2(qty * rate);
-    const cost = x && x.cost_per_pack !== null && x.cost_per_pack !== undefined ? Number(x.cost_per_pack) : null;
-    return { x, qty, rate, amount, cost, profit: cost === null ? null : r2(amount - qty * cost) };
+    const rows = l.packs.map((p) => {
+      const x = skuById[p.rid] || null;
+      const packs = x ? Math.floor(num(p.q)) : 0;             // packets the customer needs
+      const stockNos = x ? Number(x.stock_packs) || 0 : 0;
+      const avail = x ? left[p.rid] : 0;                      // stock still free for this row
+      const alloc = Math.min(packs, avail);                   // packets that can be invoiced from stock
+      if (x) left[p.rid] = avail - alloc;
+      const short = packs - alloc;                            // packets that must be produced
+      const rateStr = p.r !== null ? p.r : rateFor(x);
+      const rate = num(rateStr);
+      const cost = x && x.cost_per_pack !== null && x.cost_per_pack !== undefined ? Number(x.cost_per_pack) : null;
+      return { p, x, rateId: p.rid, rateStr, packs, stockNos, avail, alloc, short, rate, amount: r2(alloc * rate), cost,
+        reqKg: kgOf(x, packs), allocKg: kgOf(x, alloc), shortKg: kgOf(x, short) };
+    });
+    return { rows, assignedKg: r3(rows.reduce((a, r) => a + r.reqKg, 0)), target: num(l.kg) };
   });
-  const totalPacks = calc.reduce((a, c) => a + c.qty, 0);
-  const totalKg = calc.reduce((a, c) => a + kgOf(c.x, c.qty), 0);
-  const gross = r2(calc.reduce((a, c) => a + c.amount, 0));
-  const costed = calc.filter((c) => c.cost !== null && c.qty > 0);
-  const estProfit = r2(costed.reduce((a, c) => a + (c.amount - c.qty * c.cost), 0));
-  const missingCost = calc.some((c) => c.qty > 0 && c.x && c.cost === null);
-  const filled = lines.filter((l) => l.rate_id && Math.floor(num(l.qty)) > 0).length;
+  const all = calc.flatMap((c) => c.rows);
+  const sum = (k) => all.reduce((a, r) => a + r[k], 0);
+  const shortKg = r3(sum('shortKg'));
+  const allocPacks = sum('alloc');
+  const shortPacks = sum('short');
+  const allocKg = r3(sum('allocKg'));
+  const gross = r2(sum('amount'));
+  const adv = advOn ? num(advance) : 0;
+  const balance = Math.max(r2(gross - adv), 0);
+
+  // every packing row with its own required quantity: sent beside the invoice items so Batching can pick up the shortage
+  const reqRows = all.filter((r) => r.packs > 0).map((r) => ({
+    product_id: r.x.product_id, packing_rate_id: r.rateId, packing_size_label: r.x.packing_size_label,
+    required_quantity: r.packs, available_stock: r.avail, allocated_quantity: r.alloc, production_required: r.short,
+  }));
+  const prodNote = all.filter((r) => r.short > 0).map((r) => `${r.x.product_name} ${r.x.packing_size_label} x ${fmt(r.short)}`).join(', ');
+  const advNote = adv > 0 ? `Advance received ${money(adv)} on ${advDate} (${(PAY.find((m) => m[0] === advMode) || [])[1]}${advRef.trim() ? `, ref ${advRef.trim()}` : ''})` : '';
 
   const validate = () => {
     const e = { lines: {} };
-    if (!customerId) e.customer = newCust ? 'Save the new customer first' : 'Select or add the customer / agency';
+    if (!customerId) e.customer = 'Select the customer / agency';
     if (!autoNo) {
       if (!invoiceNo.trim()) e.invoiceNo = 'Enter the invoice no';
       else if (!/^[A-Za-z0-9][A-Za-z0-9/\-_.]*$/.test(invoiceNo.trim())) e.invoiceNo = 'Letters, numbers and - / _ . only';
@@ -183,379 +235,462 @@ export default function SalesInvoiceForm({ active = true, refreshKey = 0 }) {
     if (!DATE_RE.test(date)) e.date = 'Use YYYY-MM-DD';
     else if (date > todayStr()) e.date = 'Date cannot be in the future';
     lines.forEach((l, i) => {
+      const le = { rows: {} };
       const c = calc[i];
-      const le = {};
       if (!l.product_id) le.product = 'Select the product';
-      else if (!l.rate_id) le.sku = 'Select the pack size';
-      if (l.rate_id && !(c.qty > 0)) le.qty = 'Enter the packs';
-      else if (c.x && wanted[l.rate_id] > Number(c.x.stock_packs)) le.qty = `Only ${fmt(c.x.stock_packs)} packs in stock`;
-      if (l.rate_id && !(c.rate > 0)) le.rate = 'Enter the rate';
-      if (Object.keys(le).length) e.lines[i] = le;
+      if (!(num(l.kg) > 0)) le.kg = 'Enter the required KG';
+      if (l.product_id) {
+        c.rows.forEach((r) => {
+          const re = {};
+          if (!r.x) re.size = 'Select size';
+          else {
+            if (!(r.packs > 0)) re.qty = 'Enter qty';
+            if (!(r.rate > 0)) re.rate = 'Enter the rate';
+          }
+          if (Object.keys(re).length) le.rows[r.p.key] = re;
+        });
+        if (!c.rows.some((r) => r.packs > 0)) {
+          le.packs = 'Enter the packing size and quantity for at least one row.';
+        } else if (num(l.kg) > 0 && !Object.keys(le.rows).length) {
+          // the packed KG must be exactly the required KG, not less and not more
+          const d = r3(c.assignedKg - c.target);
+          if (Math.abs(d) > EPS) {
+            le.match = d < 0
+              ? `Packed ${kgText(c.assignedKg)} of ${kgText(c.target)}. Still ${kgText(-d)} to pack.`
+              : `Packed ${kgText(c.assignedKg)} is ${kgText(d)} more than the required ${kgText(c.target)}.`;
+          }
+        }
+      }
+      if (le.product || le.kg || le.packs || le.match || Object.keys(le.rows).length) e.lines[i] = le;
     });
+    if (advOn) {
+      if (!(adv > 0)) e.advance = 'Enter the advance amount';
+      else if (adv > gross + 0.009) e.advance = `Advance cannot be more than the invoice amount (${money(gross)})`;
+      if (!DATE_RE.test(advDate)) e.advDate = 'Use YYYY-MM-DD';
+      else if (advDate > todayStr()) e.advDate = 'Date cannot be in the future';
+      if (advMode !== 'CASH' && !advRef.trim()) e.advRef = `Enter the reference no for ${advMode === 'UPI' ? 'UPI' : 'Bank Transfer'}`;
+    }
     setErrors(e);
-    return !e.customer && !e.invoiceNo && !e.date && Object.keys(e.lines).length === 0;
+    if (Object.keys(e.lines).length) {
+      const mismatch = Object.values(e.lines).some((x) => x.match);
+      setErr(mismatch ? 'Packed KG must exactly match the required KG for every product.' : 'Please fill the highlighted product and packing fields.');
+    }
+    return !e.customer && !e.invoiceNo && !e.date && !e.advance && !e.advDate && !e.advRef && Object.keys(e.lines).length === 0;
   };
-  const ask = (print) => { setErr(''); if (validate()) { setPrintAfter(!!print); setConfirm(true); } };
+  const ask = () => { setErr(''); if (validate()) setConfirm(true); };
 
   const save = async () => {
+    if (savingRef.current) return;
+    savingRef.current = true;
     setConfirm(false); setSaving(true); setErr('');
     try {
+      // the advance and the production still needed are kept in the invoice notes (the API has no field for them)
+      const note = [advNote, prodNote ? `Production required: ${prodNote}` : '', notes.trim()].filter(Boolean).join(' | ').slice(0, 255);
       const r = await api.post('/sales', {
-        invoice_no: autoNo ? undefined : invoiceNo.trim(), sale_date: date, customer_id: customerId, notes: notes.trim(),
-        items: lines.map((l) => ({ packing_rate_id: l.rate_id, quantity: Math.floor(num(l.qty)), rate: num(l.rate) })),
+        invoice_no: autoNo ? undefined : invoiceNo.trim(), sale_date: date, customer_id: customerId, notes: note,
+        items: all.filter((x) => x.alloc > 0).map((x) => ({ packing_rate_id: x.rateId, quantity: x.alloc, rate: x.rate })),
+        requirements: reqRows,
       });
       const inv = r.data.data;
-      setDone(inv); toast(`Invoice ${inv.invoice_no} saved`); loadLookups(); loadNo();
-      if (printAfter) {
-        try { if (!(await printInvoice(inv.id))) toast('Printing is available in the web app'); } catch (e) { toast(errMsg(e)); }
-      }
+      setDone({ ...inv, shortKg, shortPacks, adv, balance }); toast(`Invoice ${inv.invoice_no} saved`); loadLookups(); loadNo();
     } catch (e) { setErr(errMsg(e)); }
+    savingRef.current = false;
     setSaving(false);
   };
 
   const reset = () => {
     setDone(null); setAutoNo(true); setInvoiceNo(''); setLines([blankLine()]); setNotes(''); setCustomerId(null); setDate(todayStr());
-    setErrors({ lines: {} }); setErr(''); setNewCust(false); loadNo();
+    setAdvOn(false); setAdvance(''); setAdvDate(todayStr()); setAdvRef(''); setAdvMode('CASH');
+    setErrors({ lines: {} }); setErr(''); loadNo();
   };
+  const close = () => { if (saving) return; if (done) reset(); onClose?.(); };
+  const goTo = (name) => { reset(); onClose?.(); nav.navigate(name); };
+  const toggleAdv = (v) => { setAdvOn(v); setErrors((p) => ({ ...p, advance: undefined, advDate: undefined, advRef: undefined })); };
 
   // ---- views ----
   const successView = done && (
     <View style={s.doneCard}>
-      <View style={s.doneIcon}><MCI name="check-bold" size={34} color="#fff" /></View>
-      <Text style={s.doneTitle}>Invoice {done.invoice_no} saved</Text>
-      <Text style={s.doneSub}>{`${money(done.total_amount)} · finished goods stock updated`}</Text>
-      <Text style={s.doneHint}>Payment will be recorded when the goods are delivered.</Text>
+      <View style={s.doneTop}>
+        <View style={s.doneIcon}><MCI name="check-bold" size={26} color="#fff" /></View>
+        <View style={{ flex: 1, marginLeft: 14 }}>
+          <Text style={s.doneTitle}>Invoice {done.invoice_no} saved</Text>
+          <Text style={s.doneSub}>Finished goods stock updated</Text>
+        </View>
+      </View>
+      <Text style={s.doneAmount}>{money(done.total_amount)}</Text>
+      {done.adv > 0 && <Text style={s.doneHint}>{`Advance received ${money(done.adv)} · Balance due ${money(done.balance)}`}</Text>}
+      {done.shortKg > 0
+        ? <Text style={[s.doneHint, { color: COLORS.warn }]}>{`Production required: ${fmt(done.shortPacks)} packs (${kgText(done.shortKg)}). It now shows in Batching.`}</Text>
+        : <Text style={s.doneHint}>Payment will be recorded when the goods are delivered.</Text>}
       <View style={s.doneBtns}>
         <Btn icon="receipt" label="View invoice" onPress={() => setViewId(done.id)} style={s.doneBtn} />
         <Btn icon="printer-outline" label="Print" onPress={async () => { try { if (!(await printInvoice(done.id))) toast('Printing is available in the web app'); } catch (e) { toast(errMsg(e)); } }} style={s.doneBtn} />
-        {can('sales_delivery', 'view') && <Btn icon="truck-delivery-outline" label="Deliveries" onPress={() => nav.navigate('SalesDelivery')} style={s.doneBtn} />}
-        <Btn icon="history" label="Sales history" onPress={() => nav.navigate('SalesHistory')} style={s.doneBtn} />
-        <Btn icon="plus" label="New entry" filled onPress={reset} style={s.doneBtn} />
+        {can('sales_delivery', 'view') && <Btn icon="truck-delivery-outline" label="Deliveries" onPress={() => goTo('SalesDelivery')} style={s.doneBtn} />}
+        <Btn icon="history" label="Sales history" onPress={() => goTo('SalesHistory')} style={s.doneBtn} />
       </View>
     </View>
   );
 
-  // one product card (called as a function, not a component, so typing never loses focus)
-  const lineRow = (l, i) => {
+  const c1 = (last) => ({ flex: 1, minWidth: 0, marginRight: isPhone || last ? 0 : 14 });
+  const grid = { flexDirection: isPhone ? 'column' : 'row' };
+
+  // "Packed X of Y KG ..." line under the required KG box
+  const hintOf = (c) => {
+    const over = c.assignedKg > c.target + EPS;
+    const under = c.target > 0 && c.assignedKg < c.target - EPS;
+    const text = `Packed ${nText(c.assignedKg)} of ${nText(c.target)} KG${over ? ' – exceeds required' : under ? ` – ${nText(r3(c.target - c.assignedKg))} KG still to pack` : c.target > 0 ? ' ✓' : ''}`;
+    const color = over ? COLORS.danger : under ? COLORS.warn : c.target > 0 ? COLORS.ok : COLORS.textSoft;
+    return { text, color };
+  };
+  // ---- cells of one packing row (shared by the table and the phone layout) ----
+  const productCell = (l, le) => (
+    <MiniSelect value={l.product_id} options={productOptions} onChange={(v) => pickProduct(l.key, v)} placeholder="Select product" title="product" error={le.product} searchable />
+  );
+  const kgCell = (l, le, c) => {
+    const h = hintOf(c);
+    return (
+      <View>
+        <Box numeric align="left" value={l.kg} onChange={(v) => setLine(l.key, { kg: v })} placeholder="e.g. 15" error={le.kg} />
+        <Text style={[s.kgHint, { color: h.color }]}>{h.text}</Text>
+      </View>
+    );
+  };
+  const sizeCell = (l, r, re) => (
+    <MiniSelect value={r.rateId} options={sizeOptions(l, r.p)} onChange={(v) => setSize(l.key, r.p.key, v)} placeholder="Size" title="packing size" error={re.size} />
+  );
+  const qtyCell = (l, r, re, le, c) => {
+    const remKg = r3(c.target - (c.assignedKg - r.reqKg));
+    const w = Number(r.x?.weight_grams || 0);
+    const fill = w > 0 && remKg > 0 ? Math.floor(Math.round(remKg * 1000) / w) : 0;
+    return (
+      <View>
+        <Box digits align="center" value={r.p.q} onChange={(v) => setQ(l.key, r.p.key, v)} placeholder="0" error={!!re.qty || !!le.match || !!le.packs} />
+        {!r.packs && fill > 0 && (
+          <Pressable onPress={() => setQ(l.key, r.p.key, String(fill))} hitSlop={6} style={{ marginTop: 5 }}>
+            <Text style={s.link}>{`Use for remaining ${kgText(remKg)}`}</Text>
+          </Pressable>
+        )}
+      </View>
+    );
+  };
+  const stockCell = (r) => {
+    return (
+      <View>
+        <View style={s.stockRow}>
+          <Text style={s.stockNum}>{r.x ? fmt(r.avail) : '–'}</Text>
+          {!!r.x && (
+            <Pressable onPress={() => setStockSku(r.x)} hitSlop={6} accessibilityLabel="Stock card" style={{ marginLeft: 8 }}>
+              <MCI name="warehouse" size={16} color={COLORS.textSoft} />
+            </Pressable>
+          )}
+        </View>
+        {!!r.x && r.packs > 0 && (r.short > 0
+          ? <Text style={[s.miniNote, { color: COLORS.warn }]}>{`Required ${fmt(r.packs)} · stock ${fmt(r.avail)} · Production required ${fmt(r.short)} Nos`}</Text>
+          : <Text style={[s.miniNote, { color: COLORS.ok }]}>✓ Stock available</Text>)}
+      </View>
+    );
+  };
+  const rateCell = (l, r, re) => {
+    const belowCost = r.cost !== null && r.rate > 0 && r.rate < r.cost;
+    const aboveMrp = !!r.x && r.rate > Number(r.x.mrp) && Number(r.x.mrp) > 0;
+    return (
+      <View>
+        <Box numeric align="center" value={r.rateStr} onChange={(v) => setR(l.key, r.p.key, v)} placeholder="0.00" error={!!re.rate} />
+        {belowCost && <Text style={[s.miniNote, { color: COLORS.warn }]}>{`Below cost (${money(r.cost)})`}</Text>}
+        {!belowCost && aboveMrp && <Text style={[s.miniNote, { color: COLORS.warn }]}>{`Above MRP (${money(r.x.mrp)})`}</Text>}
+      </View>
+    );
+  };
+  const delCell = (l, r) => (
+    <Pressable onPress={() => delPack(l, r.p)} accessibilityLabel="Delete row" hitSlop={6} style={s.delBtn}>
+      <MCI name="trash-can-outline" size={16} color={COLORS.danger} />
+      <Text style={s.delText}>Delete</Text>
+    </Pressable>
+  );
+  const addPackBtn = (l) => (
+    <Pressable onPress={() => addPack(l.key)} accessibilityRole="button" style={[s.gBtn, { alignSelf: 'flex-start' }]}>
+      <Text style={s.gBtnText}>+ Packing size</Text>
+    </Pressable>
+  );
+  const lineNotes = (le) => (
+    <>
+      {!!le.packs && <Text style={[s.note, s.lineNote, { color: COLORS.danger }]}>{le.packs}</Text>}
+      {!!le.match && <Text style={[s.note, s.lineNote, { color: COLORS.danger }]}>{le.match}</Text>}
+    </>
+  );
+
+  // desktop: one numbered card per product (like the Sales Orders popup), one row per packing size inside it
+  const deskLine = (l, i) => {
     const c = calc[i];
     const le = errors.lines?.[i] || {};
-    const avail = c.x ? Number(c.x.stock_packs) || 0 : 0;
-    const need = c.x ? wanted[l.rate_id] || 0 : 0;
-    const short = Math.max(need - avail, 0);
-    const belowCost = c.cost !== null && c.rate > 0 && c.rate < c.cost;
-    const aboveMrp = !!c.x && c.rate > Number(c.x.mrp) && Number(c.x.mrp) > 0;
-    const msg = le.product || le.sku || le.qty || le.rate
-      || (belowCost ? `Rate is below the actual cost of ${money(c.cost)} per pack: this line sells at a loss.` : aboveMrp ? `Rate is above the MRP of ${money(c.x.mrp)}.` : '');
-    const msgErr = !!(le.product || le.sku || le.qty || le.rate);
+    const lineTotal = r2(c.rows.reduce((a, r) => a + r.amount, 0));
     return (
-      <View key={l.key} style={[s.card, (msgErr || short > 0) && { borderColor: COLORS.danger }]}>
-        <View style={s.cardTop}>
-          <View style={s.idx}><Text style={s.idxText}>{i + 1}</Text></View>
-          <View style={{ flex: 1, flexDirection: isPhone ? 'column' : 'row', minWidth: 0 }}>
-            <View style={[{ flex: 1.5 }, !isPhone && { marginRight: 10 }]}>
-              <MiniSelect value={l.product_id} options={productOptions} onChange={(v) => pickProduct(l.key, v)} placeholder="Select product" title="product" error={le.product} searchable />
-            </View>
-            <View style={[{ flex: 1 }, isPhone && { marginTop: 8 }]}>
-              <MiniSelect value={l.rate_id} options={skuOptions(l.product_id)} onChange={(v) => pickSku(l.key, v)} placeholder="Pack size" title="pack size" error={le.sku} disabled={!l.product_id} />
-            </View>
-          </View>
-          <View style={s.cardActs}>
-            {c.x && <Pressable onPress={() => setStockSku(c.x)} hitSlop={6} accessibilityLabel="Stock card" style={s.iconBtn}><MCI name="warehouse" size={19} color={COLORS.textSoft} /></Pressable>}
-            <Pressable onPress={() => removeLine(l.key)} disabled={lines.length < 2} accessibilityLabel={`Remove item ${i + 1}`} hitSlop={6} style={[s.iconBtn, lines.length < 2 && { opacity: 0.35 }]}>
-              <MCI name="trash-can-outline" size={20} color={COLORS.danger} />
-            </Pressable>
-          </View>
+      <View key={l.key} style={s.pBlock}>
+        <View style={s.pBlockHead}>
+          <View style={s.pNo}><Text style={s.pNoText}>{i + 1}</Text></View>
+          <View style={{ flex: 1, minWidth: 0 }}>{productCell(l, le)}</View>
         </View>
-
-        {/* finished goods stock of the chosen pack */}
-        {!!c.x && (
-          <View style={s.stockRow}>
-            <View style={[s.stockChip, avail > 0 ? s.stockOk : s.stockBad]}>
-              <MCI name="warehouse" size={15} color={avail > 0 ? COLORS.ok : COLORS.danger} />
-              <Text style={[s.stockText, { color: avail > 0 ? COLORS.ok : COLORS.danger }]}>{avail > 0 ? `In stock: ${fmt(avail)} packs · ${kgText(kgOf(c.x, avail))}` : 'Out of stock'}</Text>
+        {c.rows.map((r, ri) => {
+          const first = ri === 0;
+          const re = le.rows?.[r.p.key] || {};
+          return (
+            <View key={r.p.key} style={s.pRowD}>
+              <View style={[s.pc, { flex: 1.2 }]}>{first ? <><Text style={s.sLabel}>Required (KG)</Text>{kgCell(l, le, c)}</> : null}</View>
+              <View style={[s.pc, { flex: 1.1 }]}><Text style={s.sLabel}>Packing size</Text>{sizeCell(l, r, re)}</View>
+              <View style={[s.pc, { flex: 1 }]}><Text style={s.sLabel}>Packing qty (Nos)</Text>{qtyCell(l, r, re, le, c)}</View>
+              <View style={[s.pc, { flex: 1.4 }]}><Text style={s.sLabel}>Available stock (Nos)</Text>{stockCell(r)}</View>
+              <View style={[s.pc, { flex: 0.9 }]}><Text style={s.sLabel}>Rate ₹</Text>{rateCell(l, r, re)}</View>
+              <View style={[s.pc, { width: 92, paddingTop: 19 }]}>{delCell(l, r)}</View>
             </View>
-            {need > 0 && (
-              <View style={[s.stockChip, { backgroundColor: COLORS.greyBg }]}>
-                <MCI name="cart-arrow-down" size={15} color={COLORS.textSoft} />
-                <Text style={[s.stockText, { color: COLORS.textSoft }]}>{`Required: ${fmt(need)} packs · ${kgText(kgOf(c.x, need))}`}</Text>
-              </View>
-            )}
-          </View>
-        )}
-        {short > 0 && (
-          <View style={s.shortBox}>
-            <MCI name="alert-circle-outline" size={18} color={COLORS.danger} />
-            <Text style={s.shortText}>
-              {`Only ${fmt(avail)} packs (${kgText(kgOf(c.x, avail))}) available. Short by ${fmt(short)} packs (${kgText(kgOf(c.x, short))}). Reduce the quantity or pack more stock first.`}
-            </Text>
-          </View>
-        )}
-
-        <View style={s.cardBottom}>
-          <Mini label="Qty (packs)" style={{ flex: 1 }}><Box digits value={l.qty} onChange={(v) => setLine(l.key, { qty: v })} placeholder="0" error={le.qty} align="center" /></Mini>
-          <Mini label="Rate (₹)" style={{ flex: 1 }}><Box numeric value={l.rate} onChange={(v) => setLine(l.key, { rate: v })} placeholder="0.00" error={le.rate} /></Mini>
-          <Mini label="MRP (₹)" style={{ flex: 1 }}><Box editable={false} value={c.x && c.x.mrp !== null && c.x.mrp !== undefined ? money2(c.x.mrp) : ''} onChange={() => {}} placeholder="-" /></Mini>
-          <Mini label="Amount (₹)" style={{ flex: 1.1 }}>
-            <View style={s.amtBox}><Text style={s.amtText} numberOfLines={1}>{money2(c.amount)}</Text></View>
-          </Mini>
+          );
+        })}
+        {lineNotes(le)}
+        <View style={s.pFoot}>
+          {addPackBtn(l)}
+          <Text style={s.lineTotal}>{`Line total ${money(lineTotal)}`}</Text>
         </View>
-        {!!msg && <Text style={[s.rowNote, msgErr ? { color: COLORS.danger } : { color: COLORS.warn }]}>{msg}</Text>}
       </View>
     );
   };
 
-  // right panel: details of the chosen customer, or the inline "new customer" form
-  const customerPanel = (
-    <Panel title={newCust ? 'New Customer' : 'Customer Details'} icon={newCust ? 'account-plus-outline' : 'account'}
-      style={isWide ? { width: 360, marginLeft: 14, alignSelf: 'stretch' } : { marginTop: 12 }}
-      right={newCust ? <Pressable onPress={() => setNewCust(false)} hitSlop={8}><Text style={s.link}>Cancel</Text></Pressable> : null}>
-      {newCust ? (
-        <View>
-          <Field label="Name" req error={ncErr.name}><Box align="left" value={nc.name} onChange={setN('name')} placeholder="Customer / agency name" maxLength={150} error={ncErr.name} /></Field>
-          <View style={s.chipRow}>
-            {CUSTOMER_TYPES.map((t) => <Chip key={t.value} label={t.label} on={nc.type === t.value} onPress={() => setN('type')(t.value)} />)}
-          </View>
-          <Field label="Mobile" error={ncErr.mobile}><Box digits align="left" value={nc.mobile} onChange={setN('mobile')} placeholder="10 digit mobile" maxLength={10} error={ncErr.mobile} /></Field>
-          <Field label="City"><Box align="left" value={nc.city} onChange={setN('city')} placeholder="City (optional)" maxLength={80} /></Field>
-          <Field label="Address"><Box multiline align="left" value={nc.address} onChange={setN('address')} placeholder="Address (optional)" maxLength={500} /></Field>
-          <Field label="GST No" error={ncErr.gst}><Box align="left" value={nc.gst} onChange={(t) => setN('gst')(t.toUpperCase())} placeholder="GST number (optional)" maxLength={15} error={ncErr.gst} /></Field>
-          <ErrorBox text={ncMsg} />
-          <Btn icon="check" label="Save & use this customer" filled onPress={saveCust} loading={ncBusy} disabled={!can('sales_entry', 'create')} style={{ marginLeft: 0, marginTop: 8 }} />
-        </View>
-      ) : !cust ? (
-        <View style={s.custEmpty}>
-          <MCI name="account-search-outline" size={34} color="#CDBFB5" />
-          <Text style={s.custEmptyText}>Select a customer to see the details here</Text>
-          <Pressable onPress={openNewCust} style={({ hovered }) => [s.linkBtn, hovered && { backgroundColor: COLORS.primarySoft }]}>
-            <MCI name="plus" size={17} color={COLORS.primary} /><Text style={s.linkBtnText}>New customer</Text>
-          </Pressable>
-        </View>
-      ) : (
-        <View>
-          <Text style={s.custName} numberOfLines={2}>{cust.name}</Text>
-          <View style={s.custTags}>
-            <View style={s.tag}><Text style={s.tagText}>{typeLabel(cust.customer_type)}</Text></View>
-            {!!cust.customer_code && <Text style={s.custCode}>{cust.customer_code}</Text>}
-          </View>
-          {!!cust.contact_person && <View style={s.custRow}><MCI name="account-outline" size={19} color={COLORS.textSoft} /><Text style={s.custText}>{cust.contact_person}</Text></View>}
-          {!!(cust.address || cust.city) && <View style={s.custRow}><MCI name="map-marker-outline" size={19} color={COLORS.textSoft} /><Text style={s.custText}>{[cust.address, cust.city].filter(Boolean).join(', ')}</Text></View>}
-          {!!cust.mobile && <View style={s.custRow}><MCI name="phone-outline" size={19} color={COLORS.textSoft} /><Text style={s.custText}>{cust.mobile}</Text></View>}
-          {!!cust.gst_number && <View style={s.custRow}><MCI name="card-account-details-outline" size={19} color={COLORS.textSoft} /><Text style={s.custText}>{`GST : ${cust.gst_number}`}</Text></View>}
-          {!cust.contact_person && !cust.address && !cust.city && !cust.mobile && !cust.gst_number && <Text style={s.custNone}>No address, phone or GST saved for this customer.</Text>}
-        </View>
-      )}
-    </Panel>
-  );
-
-  const summaryPanel = (
-    <View style={isWide ? { width: 360, marginLeft: 14 } : { marginTop: 12 }}>
-      <Panel title="Invoice Summary" icon="clipboard-text-outline">
-        <SumRow label="Total Items" value={fmt(filled)} bold />
-        <SumRow label="Total Qty" value={`${fmt(totalPacks)} packs`} bold />
-        {totalKg > 0 && <SumRow label="Total Weight" value={kgText(totalKg)} bold />}
-        <SumRow label="Subtotal" value={money(gross)} bold />
-        {costed.length > 0 && <SumRow label="Estimated Profit" value={money(estProfit)} color={profitColor(estProfit)} bold />}
-        <View style={s.grand}>
-          <Text style={s.grandLabel}>Grand Total</Text>
-          <Text style={s.grandValue} numberOfLines={1}>{money(gross)}</Text>
-        </View>
-        <View style={s.payNote}>
-          <MCI name="truck-delivery-outline" size={18} color={COLORS.textSoft} />
-          <Text style={s.payNoteText}>Payment (cash / UPI / bank) is recorded at delivery.</Text>
-        </View>
-        {missingCost && costed.length > 0 && <Text style={s.small}>Profit counts only the SKUs that have a cost recorded.</Text>}
-        <ErrorBox text={err} />
-      </Panel>
-
-      <Panel title="Finished Goods Stock" icon="warehouse" style={{ marginTop: 12 }} right={<Text style={s.hint}>Tap to add</Text>}>
-        {stockRows.length === 0 ? <Text style={s.custNone}>No finished goods in stock. Pack the products first.</Text> : (
-          <ScrollView style={{ maxHeight: 280 }} nestedScrollEnabled showsVerticalScrollIndicator={false}>
-            {stockRows.map((g) => (
-              <View key={g.product_id} style={s.stGroup}>
-                <View style={s.stHead}>
-                  <Text style={s.stName} numberOfLines={1}>{g.name}</Text>
-                  <Text style={s.stTotal}>{kgText(stockOf[g.product_id].kg)}</Text>
-                </View>
-                {g.items.map((x) => (
-                  <Pressable key={x.packing_rate_id} onPress={() => addFromStock(x)} accessibilityRole="button"
-                    style={({ hovered }) => [s.stRow, hovered && { backgroundColor: COLORS.primarySoft }]}>
-                    <Text style={s.stPack} numberOfLines={1}>{x.packing_size_label}</Text>
-                    <Text style={s.stQty}>{`${fmt(x.stock_packs)} packs · ${kgText(kgOf(x, x.stock_packs))}`}</Text>
-                    <MCI name="plus-circle-outline" size={18} color={COLORS.primary} />
-                  </Pressable>
-                ))}
+  // phone: one card per product with a small block per packing size
+  const phoneLine = (l, i) => {
+    const c = calc[i];
+    const le = errors.lines?.[i] || {};
+    return (
+      <View key={l.key} style={s.pCard}>
+        <Field label={`Product${lines.length > 1 ? ` ${i + 1}` : ''}`} req error={le.product}>{productCell(l, le)}</Field>
+        <Field label="Required (KG)" req error={le.kg}>{kgCell(l, le, c)}</Field>
+        {c.rows.map((r, ri) => {
+          const re = le.rows?.[r.p.key] || {};
+          return (
+            <View key={r.p.key} style={s.pRow}>
+              <View style={s.pRowHead}>
+                <Text style={s.pRowTitle}>{`Packing ${ri + 1}`}</Text>
+                {delCell(l, r)}
               </View>
-            ))}
-          </ScrollView>
+              <View style={{ flexDirection: 'row' }}>
+                <View style={{ flex: 1.2, marginRight: 8 }}><Text style={s.sLabel}>Packing size</Text>{sizeCell(l, r, re)}</View>
+                <View style={{ flex: 1 }}><Text style={s.sLabel}>Qty (Nos)</Text>{qtyCell(l, r, re, le, c)}</View>
+              </View>
+              <View style={{ flexDirection: 'row', marginTop: 10 }}>
+                <View style={{ flex: 1.2, marginRight: 8 }}><Text style={s.sLabel}>Available stock</Text>{stockCell(r)}</View>
+                <View style={{ flex: 1 }}><Text style={s.sLabel}>Rate ₹</Text>{rateCell(l, r, re)}</View>
+              </View>
+            </View>
+          );
+        })}
+        {lineNotes(le)}
+        {addPackBtn(l)}
+      </View>
+    );
+  };
+
+  let body;
+  if (!lk && !loadErr) body = <LoadingView rows={3} />;
+  else if (!lk) body = <EmptyView error={loadErr} onRetry={loadLookups} />;
+  else if (done) body = successView;
+  else {
+    body = (
+      <View>
+        {/* 1. customer details */}
+        {lk.customers && lk.customers.length === 0 && (
+          <View style={s.warnBanner}>
+            <MCI name="information-outline" size={17} color={COLORS.warn} />
+            <Text style={s.warnText}>No customer yet. Add the customer first in Customers.</Text>
+          </View>
         )}
-      </Panel>
-    </View>
-  );
+        <Card title="Customer Details">
+          <View style={grid}>
+            <Field label="Customer Name" req error={errors.customer} style={c1(false)}>
+              <MiniSelect value={customerId} options={customerOptions} onChange={(v) => { setCustomerId(v); setErrors((p) => ({ ...p, customer: undefined })); }}
+                placeholder="Select customer" title="customer / agency" error={errors.customer} searchable />
+            </Field>
+            <Field label="Phone Number" style={c1(false)}><ReadBox text={String(cust?.mobile || '').trim()} placeholder={cust ? 'Not added for this customer' : 'Auto-filled'} /></Field>
+            <Field label="GSTIN (Optional)" style={c1(true)}><ReadBox text={String(cust?.gst_number || '').trim().toUpperCase()} placeholder={cust ? 'Not added for this customer' : 'Auto-filled'} /></Field>
+          </View>
 
-  const row = isWide ? { flexDirection: 'row', alignItems: 'flex-start' } : null;
-  const three = { flexDirection: isPhone ? 'column' : 'row' };
-
-  if (!lk && !loadErr) return <LoadingView rows={3} />;
-  if (!lk) return <EmptyView error={loadErr} onRetry={loadLookups} />;
-  if (done) return (
-    <View>
-      {successView}
-      <SalesDetailModal visible={viewId !== null} id={viewId} onDismiss={() => setViewId(null)} />
-    </View>
-  );
-
-  return (
-    <View>
-      {/* customer + customer details */}
-      <View style={row}>
-        <Panel title="Customer & Invoice Details" icon="storefront-outline" style={isWide ? { flex: 1, minWidth: 0 } : null}>
-          <Field label="Customer / Agency" req error={errors.customer}>
-            <MiniSelect value={customerId} options={customerOptions} onChange={(v) => { setCustomerId(v); setNewCust(false); setErrors((p) => ({ ...p, customer: undefined })); }}
-              placeholder="Select customer / agency" title="customer / agency" error={errors.customer} searchable
-              footer={{ label: 'Add new customer', onPress: openNewCust }} />
-          </Field>
-          <View style={[three, { marginTop: 8 }]}>
-            <Field label="Invoice No" req={!autoNo} error={errors.invoiceNo} style={s.third}>
+          <View style={[grid, { marginTop: 4 }]}>
+            <Field label="Invoice No" req={!autoNo} error={errors.invoiceNo} style={c1(false)}>
               {autoNo ? (
-                <View style={[s.autoBox]}>
+                <View style={s.autoBox}>
                   <Text style={s.autoNo} numberOfLines={1}>{previewNo || 'Auto'}</Text>
-                  <View style={s.autoTag}><Text style={s.autoTagText}>AUTO</Text></View>
+                  <View style={s.autoTag}><Text style={s.autoTagText}>Auto</Text></View>
                   <Pressable onPress={() => { setAutoNo(false); setInvoiceNo(previewNo); }} hitSlop={8} accessibilityLabel="Type invoice no manually" style={{ marginLeft: 8 }}>
                     <MCI name="pencil-outline" size={18} color={COLORS.textSoft} />
                   </Pressable>
                 </View>
               ) : (
                 <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <Box align="left" value={invoiceNo} onChange={(t) => { setInvoiceNo(t); setErrors((p) => ({ ...p, invoiceNo: undefined })); }} placeholder="Enter invoice no" maxLength={30} error={errors.invoiceNo} style={{ flex: 1 }} />
+                  <Box align="left" value={invoiceNo} onChange={(x) => { setInvoiceNo(x); setErrors((p) => ({ ...p, invoiceNo: undefined })); }} placeholder="Enter invoice no" maxLength={30} error={errors.invoiceNo} style={{ flex: 1 }} />
                   <Pressable onPress={() => { setAutoNo(true); setErrors((p) => ({ ...p, invoiceNo: undefined })); }} hitSlop={8} accessibilityLabel="Use automatic invoice no" style={{ marginLeft: 8 }}>
-                    <MCI name="autorenew" size={22} color={COLORS.primary} />
+                    <MCI name="autorenew" size={22} color={G.g} />
                   </Pressable>
                 </View>
               )}
             </Field>
-            <Field label="Invoice Date" req error={errors.date} style={s.third}><DateBox value={date} onChange={setDate} error={errors.date} max={todayStr()} /></Field>
-            <Field label="Payment" style={s.third}>
-              <View style={s.autoBox}>
-                <MCI name="truck-delivery-outline" size={18} color={COLORS.textSoft} />
-                <Text style={[s.autoNo, { marginLeft: 8, fontWeight: '600', color: COLORS.textSoft }]} numberOfLines={1}>Collected at delivery</Text>
-              </View>
-            </Field>
+            <Field label="Invoice date" req error={errors.date} style={c1(false)}><DateBox value={date} onChange={setDate} error={errors.date} max={todayStr()} /></Field>
+            {!isPhone && <View style={c1(true)} />}
           </View>
-        </Panel>
-        {customerPanel}
-      </View>
+        </Card>
 
-      {/* products + summary / stock */}
-      <View style={[row, { marginTop: 12 }]}>
-        <Panel title="Add Products" icon="package-variant-closed" style={isWide ? { flex: 1, minWidth: 0 } : null}
-          right={<Text style={s.hint}>{`${lines.length} item${lines.length === 1 ? '' : 's'}`}</Text>}>
+        <Card title="Products">
           {!skus.length && <InfoBox text="No pack sizes found. Add the product pack sizes in Product & MRP first." />}
-          {lines.map(lineRow)}
-          <Pressable onPress={() => setLines((p) => [...p, blankLine()])} accessibilityRole="button"
-            style={({ hovered }) => [s.addLine, hovered && { backgroundColor: COLORS.primarySoft }]}>
-            <MCI name="plus-circle-outline" size={20} color={COLORS.primary} />
-            <Text style={s.addLineText}>Add Another Product</Text>
+          {isPhone ? lines.map(phoneLine) : lines.map(deskLine)}
+          <Pressable onPress={() => setLines((p) => [...p, blankLine()])} accessibilityRole="button" style={({ hovered }) => [s.addProd, hovered && { backgroundColor: COLORS.primarySoft }]}>
+            <MCI name="plus-circle-outline" size={19} color={COLORS.primary} />
+            <Text style={s.addProdText}>Add product</Text>
           </Pressable>
-        </Panel>
-        {summaryPanel}
-      </View>
+        </Card>
 
-      {/* notes + actions */}
-      <View style={[s.bottom, SHADOW.sm, { flexDirection: isWide ? 'row' : 'column', alignItems: isWide ? 'flex-end' : 'stretch' }]}>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <View style={s.notesHead}><MCI name="note-text-outline" size={19} color={COLORS.textSoft} /><Text style={s.notesTitle}>Notes (Optional)</Text></View>
-          <TextInput value={notes} onChangeText={setNotes} maxLength={255} multiline placeholder="Add notes, delivery instructions, etc..." placeholderTextColor="#B5ABA3" style={s.notes} />
+        {/* totals */}
+        <View style={s.totals}>
+          <View style={s.totRow}><Text style={s.totLabel}>Invoice amount</Text><Text style={s.totVal}>{money(gross)}</Text></View>
+          {adv > 0 && <View style={s.totRow}><Text style={s.totLabel}>Advance received</Text><Text style={s.totVal}>{`- ${money(adv)}`}</Text></View>}
+          <View style={[s.totRow, s.totLast]}><Text style={s.totGrand}>{adv > 0 ? 'Balance due' : 'Total'}</Text><Text style={s.totGrand}>{money(adv > 0 ? balance : gross)}</Text></View>
         </View>
-        <View style={[s.actions, isWide ? { marginLeft: 20 } : { marginTop: 14 }]}>
-          <Btn label="Clear" onPress={reset} disabled={saving} />
-          <Btn icon="content-save-outline" label="Save Invoice" onPress={() => ask(false)} loading={saving && !printAfter} disabled={saving || !can('sales_entry', 'create')} />
-          <Btn icon="printer-outline" label="Save & Print" filled onPress={() => ask(true)} loading={saving && printAfter} disabled={saving || !can('sales_entry', 'create')} />
-        </View>
-      </View>
 
-      <ConfirmDialog visible={confirm} busy={saving} title="Save this invoice?" confirmText={printAfter ? 'Save & Print' : 'Save Invoice'}
-        message={`${cust ? cust.name : ''} · ${fmt(totalPacks)} packs (${kgText(totalKg)}) · ${money(gross)}. Finished goods stock will be reduced automatically.`}
+        {/* 3. advance payment */}
+        <Card title="Advance Payment" boxed
+          right={(
+            <View style={s.swRow}>
+              <Switch value={advOn} onValueChange={toggleAdv} trackColor={{ false: '#D8D2CA', true: COLORS.green }} thumbColor="#fff" />
+              <Text style={s.swText}>{advOn ? 'Enabled' : 'Disabled'}</Text>
+            </View>
+          )}>
+          {advOn ? (
+            <>
+              <View style={grid}>
+                <Field label="Advance Amount (₹)" req error={errors.advance} style={c1(false)}>
+                  <Box numeric align="left" value={advance} onChange={(v) => { setAdvance(v); setErrors((p) => ({ ...p, advance: undefined })); }} placeholder="0.00" error={errors.advance} />
+                </Field>
+                <Field label="Advance date" req error={errors.advDate} style={c1(true)}>
+                  <DateBox value={advDate} onChange={(v) => { setAdvDate(v); setErrors((p) => ({ ...p, advDate: undefined })); }} error={errors.advDate} max={todayStr()} />
+                </Field>
+              </View>
+              <Text style={s.sLabel}>Payment mode</Text>
+              <View style={s.chipRow}>
+                {PAY.map(([v, label, icon]) => <Chip key={v} label={label} icon={icon} on={advMode === v} onPress={() => { setAdvMode(v); setErrors((p) => ({ ...p, advRef: undefined })); }} />)}
+              </View>
+              <Field label="Transaction Reference No" req={advMode !== 'CASH'} error={errors.advRef}>
+                <Box align="left" value={advRef} onChange={(v) => { setAdvRef(v); setErrors((p) => ({ ...p, advRef: undefined })); }}
+                  placeholder={advMode === 'CASH' ? 'Optional for cash' : 'UPI ref / UTR / cheque no'} maxLength={40} error={errors.advRef} />
+              </Field>
+              <Text style={s.note}>{`Invoice amount ${money(gross)} · Balance after advance ${money(balance)}. The advance is saved in the invoice notes and the balance is collected at delivery.`}</Text>
+            </>
+          ) : (
+            <Text style={s.hint}>Turn this on to record an advance taken with the order.</Text>
+          )}
+        </Card>
+
+        {/* notes */}
+        <Field label="Notes (optional)" style={{ marginTop: 2 }}>
+          <TextInput value={notes} onChangeText={setNotes} maxLength={200} multiline placeholder="Add notes, delivery instructions, etc..." placeholderTextColor="#B5ABA3" style={s.notes} />
+        </Field>
+        <ErrorBox text={err} />
+      </View>
+    );
+  }
+
+  const footer = !lk ? null : done ? (
+    <>
+      <Btn label="Close" onPress={close} />
+      <Btn icon="plus" label="New entry" filled tone={COLORS.green} onPress={reset} />
+    </>
+  ) : (
+    <>
+      <Btn label="Cancel" onPress={close} disabled={saving} />
+      <Btn icon="check" label="Save Invoice" filled tone={COLORS.green} onPress={ask} loading={saving} disabled={saving || !can('sales_entry', 'create')} />
+    </>
+  );
+
+  return (
+    <>
+      <ModalShell visible={visible} onDismiss={close} busy={saving} icon="file-document-plus-outline" maxWidth={1100}
+        title="Add Invoice" subtitle="Sales Order" footer={footer}>
+        {body}
+      </ModalShell>
+      <ConfirmDialog visible={confirm} busy={saving} title="Save this invoice?" confirmText="Save Invoice"
+        message={`${cust ? cust.name : ''} · ${fmt(allocPacks)} packets (${kgText(allocKg)}) · ${money(gross)}.${adv > 0 ? ` Advance ${money(adv)}, balance ${money(balance)}.` : ''}${shortPacks > 0 ? ` Production required: ${fmt(shortPacks)} packs (${kgText(shortKg)}), sent to Batching, not invoiced.` : ''} Finished goods stock will be reduced automatically.`}
         onConfirm={save} onCancel={() => setConfirm(false)} />
       <FgStockCardModal visible={!!stockSku} sku={stockSku} onDismiss={() => setStockSku(null)} />
-    </View>
+      <SalesDetailModal visible={viewId !== null} id={viewId} onDismiss={() => setViewId(null)} />
+    </>
   );
 }
 
 const s = StyleSheet.create({
-  hint: { color: COLORS.grey, fontSize: 12, fontWeight: '700' },
-  link: { color: COLORS.primary, fontSize: 13, fontWeight: '800' },
-  third: { flex: 1, marginRight: 12 },
-
-  autoBox: { flexDirection: 'row', alignItems: 'center', height: 46, borderRadius: 12, borderWidth: 1.5, borderColor: COLORS.border, backgroundColor: COLORS.greyBg, paddingHorizontal: 12 },
-  autoNo: { flex: 1, fontSize: 14.5, fontWeight: '800', color: COLORS.text },
-  autoTag: { backgroundColor: COLORS.primarySoft, borderRadius: 8, paddingHorizontal: 7, paddingVertical: 2 },
-  autoTagText: { fontSize: 10.5, fontWeight: '900', color: COLORS.primary, letterSpacing: 0.5 },
+  link: { color: G.g, fontSize: 12.5, fontWeight: '800' },
+  note: { fontSize: 12.5, fontWeight: '700', color: COLORS.textSoft, marginTop: 8, lineHeight: 18 },
+  hint: { color: COLORS.grey, fontSize: 12.5, fontWeight: '700' },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: 6 },
 
-  card: { borderWidth: 1.5, borderColor: COLORS.border, borderRadius: 16, backgroundColor: '#fff', padding: 12, marginBottom: 12 },
-  cardTop: { flexDirection: 'row', alignItems: 'flex-start' },
-  idx: { width: 28, height: 28, borderRadius: 14, backgroundColor: COLORS.primarySoft, alignItems: 'center', justifyContent: 'center', marginRight: 10, marginTop: 9 },
-  idxText: { fontSize: 13, fontWeight: '900', color: COLORS.primary },
-  cardActs: { flexDirection: 'row', alignItems: 'center', marginLeft: 6, marginTop: 7 },
-  iconBtn: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
-  stockRow: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 10, marginLeft: 38 },
-  stockChip: { flexDirection: 'row', alignItems: 'center', borderRadius: 16, paddingHorizontal: 10, paddingVertical: 5, marginRight: 8, marginBottom: 4 },
-  stockOk: { backgroundColor: COLORS.okBg },
-  stockBad: { backgroundColor: COLORS.dangerBg },
-  stockText: { marginLeft: 6, fontSize: 12.5, fontWeight: '800' },
-  shortBox: { flexDirection: 'row', alignItems: 'flex-start', backgroundColor: COLORS.dangerBg, borderRadius: 10, padding: 10, marginTop: 6, marginLeft: 38 },
-  shortText: { flex: 1, marginLeft: 8, color: COLORS.danger, fontSize: 12.5, fontWeight: '700', lineHeight: 18 },
-  cardBottom: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 10, marginLeft: 38 },
-  mini: { minWidth: 110, marginRight: 8, marginBottom: 4 },
-  miniLabel: { fontSize: 11.5, fontWeight: '700', color: COLORS.textSoft, marginBottom: 4 },
-  amtBox: { height: 46, borderRadius: 12, backgroundColor: COLORS.primarySoft, justifyContent: 'center', paddingHorizontal: 12 },
-  amtText: { textAlign: 'right', fontSize: 15, fontWeight: '900', color: COLORS.primaryDark },
-  rowNote: { marginLeft: 38, marginTop: 6, fontSize: 12, fontWeight: '700' },
-  addLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', height: 46, borderRadius: 12, borderWidth: 1.5, borderStyle: 'dashed', borderColor: COLORS.primary, backgroundColor: '#fff' },
-  addLineText: { marginLeft: 8, color: COLORS.primary, fontWeight: '800', fontSize: 14.5 },
+  // flat sections (same look as the Sales Orders popup)
+  card: { marginBottom: 20 },
+  cardHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10, minHeight: 24 },
+  cardTitle: { fontSize: 11.5, fontWeight: '800', color: COLORS.grey, textTransform: 'uppercase', letterSpacing: 0.9 },
+  cardBox: { backgroundColor: COLORS.surface2, borderWidth: 1, borderColor: G.line, borderRadius: 14, padding: 14 },
+  warnBanner: { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.warnBg, borderWidth: 1, borderColor: '#F3D9A8', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 16 },
+  warnText: { marginLeft: 8, flex: 1, color: COLORS.warn, fontWeight: '700', fontSize: 13 },
 
-  sumRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 9 },
-  sumLabel: { fontSize: 14.5, fontWeight: '600', color: COLORS.text },
-  sumValue: { fontSize: 14.5, fontWeight: '800', color: COLORS.text },
-  grand: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: COLORS.primarySoft, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 14, marginTop: 10 },
-  grandLabel: { fontSize: 16, fontWeight: '900', color: COLORS.text },
-  grandValue: { fontSize: 18, fontWeight: '900', color: COLORS.primaryDark, flexShrink: 1, marginLeft: 8 },
-  payNote: { flexDirection: 'row', alignItems: 'center', marginTop: 12 },
-  payNoteText: { flex: 1, marginLeft: 8, fontSize: 12.5, fontWeight: '600', color: COLORS.textSoft },
-  small: { color: COLORS.warn, fontSize: 12, fontWeight: '700', marginTop: 8, lineHeight: 17 },
+  gBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', height: 32, paddingHorizontal: 12, borderRadius: 8, borderWidth: 1.5, borderColor: G.g, backgroundColor: '#fff' },
+  gBtnFill: { backgroundColor: G.g },
+  gBtnText: { color: G.g, fontWeight: '800', fontSize: 12.5 },
+  delBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', height: 32, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1.5, borderColor: COLORS.border, backgroundColor: '#fff' },
+  delText: { marginLeft: 4, color: COLORS.danger, fontWeight: '800', fontSize: 12.5 },
 
-  stGroup: { marginBottom: 10 },
-  stHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 4 },
-  stName: { flex: 1, fontSize: 13.5, fontWeight: '900', color: COLORS.text, marginRight: 8 },
-  stTotal: { fontSize: 12.5, fontWeight: '800', color: COLORS.ok },
-  stRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 7, paddingHorizontal: 8, borderRadius: 8 },
-  stPack: { width: 70, fontSize: 13, fontWeight: '700', color: COLORS.text },
-  stQty: { flex: 1, fontSize: 12.5, fontWeight: '600', color: COLORS.textSoft },
+  roBox: { height: 46, borderRadius: 12, borderWidth: 1.5, borderColor: G.line, backgroundColor: G.ro, paddingHorizontal: 12, justifyContent: 'center' },
+  roText: { fontSize: 14.5, fontWeight: '700', color: COLORS.text },
+  autoBox: { flexDirection: 'row', alignItems: 'center', height: 46, borderRadius: 12, borderWidth: 1.5, borderColor: G.line, backgroundColor: G.ro, paddingHorizontal: 12 },
+  autoNo: { flex: 1, fontSize: 14.5, fontWeight: '800', color: COLORS.text },
+  autoTag: { backgroundColor: G.gs, borderRadius: 4, paddingHorizontal: 8, paddingVertical: 2 },
+  autoTagText: { fontSize: 11.5, fontWeight: '800', color: G.g },
+  custHint: { marginTop: 6, fontSize: 12.5, fontWeight: '600', color: COLORS.textSoft },
 
-  custName: { fontSize: 20, fontWeight: '900', color: COLORS.text },
-  custTags: { flexDirection: 'row', alignItems: 'center', marginTop: 6, marginBottom: 6 },
-  tag: { backgroundColor: COLORS.primarySoft, borderRadius: 10, paddingHorizontal: 9, paddingVertical: 2 },
-  tagText: { fontSize: 11.5, fontWeight: '800', color: COLORS.primary },
-  custCode: { marginLeft: 10, fontSize: 12, fontWeight: '700', color: COLORS.grey },
-  custRow: { flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 7 },
-  custText: { flex: 1, marginLeft: 12, fontSize: 14.5, fontWeight: '600', color: COLORS.text, lineHeight: 20 },
-  custNone: { color: COLORS.grey, fontWeight: '600', fontSize: 13, marginTop: 6 },
-  custEmpty: { alignItems: 'center', paddingVertical: 20 },
-  custEmptyText: { marginTop: 8, color: COLORS.grey, fontWeight: '600', textAlign: 'center' },
-  linkBtn: { flexDirection: 'row', alignItems: 'center', marginTop: 14, paddingHorizontal: 14, height: 38, borderRadius: 19, borderWidth: 1.5, borderColor: COLORS.primary },
-  linkBtnText: { marginLeft: 6, color: COLORS.primary, fontWeight: '800', fontSize: 13.5 },
+  // product cards
+  pBlock: { backgroundColor: COLORS.surface2, borderWidth: 1, borderColor: G.line, borderRadius: 14, padding: 14, marginBottom: 12 },
+  pBlockHead: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 },
+  pNo: { width: 24, height: 24, borderRadius: 8, backgroundColor: '#fff', borderWidth: 1, borderColor: G.line, alignItems: 'center', justifyContent: 'center', marginRight: 10 },
+  pNoText: { fontSize: 12.5, fontWeight: '800', color: COLORS.text },
+  pRowD: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: 10 },
+  pc: { paddingRight: 10 },
+  pFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 },
+  lineTotal: { fontSize: 14.5, fontWeight: '800', color: COLORS.text },
+  addProd: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', height: 46, borderRadius: 12, borderWidth: 1.5, borderStyle: 'dashed', borderColor: COLORS.primary100, backgroundColor: '#fff' },
+  addProdText: { marginLeft: 8, color: COLORS.primary, fontWeight: '800', fontSize: 14.5 },
+  totals: { backgroundColor: COLORS.surface2, borderWidth: 1, borderColor: G.line, borderRadius: 14, paddingHorizontal: 16, paddingVertical: 12, marginBottom: 20 },
+  totRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 3 },
+  totLabel: { fontSize: 14, fontWeight: '600', color: COLORS.textSoft },
+  totVal: { fontSize: 14, fontWeight: '700', color: COLORS.text },
+  totLast: { marginTop: 6, paddingTop: 8, borderTopWidth: 1, borderTopColor: G.line },
+  totGrand: { fontSize: 16, fontWeight: '900', color: COLORS.text },
+  kgHint: { fontSize: 12, fontWeight: '700', marginTop: 4, lineHeight: 16 },
+  lineNote: { marginTop: 2, marginBottom: 6, paddingHorizontal: 16 },
+  stockRow: { flexDirection: 'row', alignItems: 'center', minHeight: 24 },
+  stockNum: { fontSize: 16, fontWeight: '900', color: COLORS.text },
+  miniNote: { fontSize: 11.5, fontWeight: '700', marginTop: 3, lineHeight: 15 },
+  sLabel: { fontSize: 11.5, fontWeight: '700', color: COLORS.textSoft, marginBottom: 4 },
 
-  bottom: { backgroundColor: '#fff', borderRadius: 18, borderWidth: 1, borderColor: COLORS.border, padding: 16, marginTop: 12 },
-  notesHead: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
-  notesTitle: { marginLeft: 8, fontSize: 14.5, fontWeight: '700', color: COLORS.text },
-  notes: { minHeight: 56, borderWidth: 1.5, borderColor: COLORS.border, borderRadius: 12, backgroundColor: '#fff', paddingHorizontal: 12, paddingVertical: 12, fontSize: 14, color: COLORS.text, outlineStyle: 'none' },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', marginLeft: -10 },
+  // phone cards
+  pCard: { backgroundColor: COLORS.surface2, borderWidth: 1, borderColor: G.line, borderRadius: 14, padding: 12, marginBottom: 12 },
+  pRow: { borderTopWidth: 1, borderTopColor: G.line, paddingTop: 10, marginTop: 10 },
+  pRowHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+  pRowTitle: { fontSize: 13, fontWeight: '800', color: G.gd },
 
-  doneCard: { alignItems: 'center', backgroundColor: '#fff', borderRadius: 22, borderWidth: 1, borderColor: COLORS.border, padding: 32, marginTop: 10 },
-  doneIcon: { width: 68, height: 68, borderRadius: 34, backgroundColor: COLORS.ok, alignItems: 'center', justifyContent: 'center' },
-  doneTitle: { marginTop: 16, fontSize: 22, fontWeight: '900', color: COLORS.text },
-  doneSub: { marginTop: 4, color: COLORS.grey, fontWeight: '600' },
+  // advance toggle
+  swRow: { flexDirection: 'row', alignItems: 'center' },
+  swText: { marginLeft: 8, fontSize: 13, fontWeight: '800', color: COLORS.textSoft },
+
+  notes: { minHeight: 56, borderWidth: 1.5, borderColor: G.line, borderRadius: 12, backgroundColor: '#fff', paddingHorizontal: 12, paddingVertical: 12, fontSize: 14, color: COLORS.text, outlineStyle: 'none' },
+
+  // success
+  doneCard: { backgroundColor: '#fff', borderRadius: 12, borderLeftWidth: 5, borderLeftColor: COLORS.ok, borderWidth: 1, borderColor: G.line, padding: 20, marginTop: 4 },
+  doneTop: { flexDirection: 'row', alignItems: 'center' },
+  doneIcon: { width: 48, height: 48, borderRadius: 24, backgroundColor: COLORS.ok, alignItems: 'center', justifyContent: 'center' },
+  doneTitle: { fontSize: 19, fontWeight: '800', color: COLORS.text },
+  doneSub: { marginTop: 2, color: COLORS.grey, fontWeight: '600' },
+  doneAmount: { marginTop: 16, fontSize: 30, fontWeight: '900', color: G.gd },
   doneHint: { marginTop: 6, color: COLORS.textSoft, fontWeight: '600', fontSize: 13 },
-  doneBtns: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', marginTop: 22 },
+  doneBtns: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 18, marginLeft: -5 },
   doneBtn: { margin: 5, marginLeft: 5 },
 });

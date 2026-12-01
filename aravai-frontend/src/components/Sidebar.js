@@ -8,14 +8,13 @@ import { useUi } from '../ui';
 import { MENU, groupsForRole } from '../menu';
 import { ICON } from '../icons';
 import { SIDEBAR_W } from '../hooks/useLayout';
+import { COLORS, FONT, GRADIENT_INK } from '../theme';
 
-const GOLD = '#F2A900';
-const DARK = '#3A1010';
 const LOGO = require('../../assets/chilli-logo.png');
-const DECO = require('../../assets/banner-spices.jpg');
+const SAFFRON = COLORS.accent;
 
-// Persistent left navigation (web / wide screens): maroon gradient, gold section labels with a rule,
-// solid gold pill for the active page, chilli / spice decoration at the bottom.
+// Persistent left navigation (web / wide screens): warm-ink panel, saffron marker on the active page,
+// collapsible section labels, user card at the bottom.
 // Click a section label (MASTERS, PRODUCTION ...) to hide / open its menu items.
 // Role levels: Super Admin = all sections, Admin = Masters + Stock & Reports, User = Production only.
 export default function Sidebar({ navRef, current }) {
@@ -38,45 +37,44 @@ export default function Sidebar({ navRef, current }) {
   const isOpen = (g) => (open[g.title] === undefined ? g.items.some(isActive) : open[g.title]);
   const toggle = (g) => setOpen((p) => ({ ...p, [g.title]: !isOpen(g) }));
 
-  // gold = solid gold pill (Dashboard), otherwise a soft highlight with a gold marker
-  const Row = ({ on, gold, icon, label, soon, onPress, chevron }) => (
+  // active row = soft saffron highlight with a saffron marker
+  const Row = ({ on, icon, label, soon, onPress, chevron }) => (
     <Pressable onPress={onPress} accessibilityRole="button"
-      style={({ hovered }) => [s.row, hovered && !on && s.rowHover, on && !gold && s.rowOn, on && gold && s.rowGold]}>
-      {on && !gold && <View style={s.bar} />}
-      <View style={s.iconBox}><MCI name={icon} size={19} color={on ? (gold ? DARK : GOLD) : '#FFFFFF'} /></View>
-      <Text style={[s.rowText, on && !gold && s.rowTextOn, on && gold && { color: DARK, fontWeight: '900' }]} numberOfLines={2}>{label}</Text>
+      style={({ hovered }) => [s.row, hovered && !on && s.rowHover, on && s.rowOn]}>
+      {on && <View style={s.marker} />}
+      <MCI name={icon} size={19} color={on ? SAFFRON : COLORS.inkMute} />
+      <Text style={[s.rowText, on && s.rowTextOn]} numberOfLines={1}>{label}</Text>
       {soon && <View style={s.soon}><Text style={s.soonText}>SOON</Text></View>}
-      {!soon && chevron && !on && <MCI name="chevron-right" size={18} color="rgba(255,255,255,0.55)" />}
+      {!soon && chevron && !on && <MCI name="chevron-right" size={16} color={COLORS.inkMute} />}
     </Pressable>
   );
 
   return (
-    <LinearGradient colors={['#7A0F1C', '#5E0A15', '#3E0710']} start={{ x: 0, y: 0 }} end={{ x: 0.4, y: 1 }} style={s.wrap}>
-      {/* spice decoration at the bottom, fades into the maroon */}
-      <View pointerEvents="none" style={s.deco}>
-        <Image source={DECO} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
-        <LinearGradient colors={['#3E0710', '#3E0710D9', '#3E071000']} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={StyleSheet.absoluteFill} />
-      </View>
+    <LinearGradient colors={GRADIENT_INK} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={s.wrap}>
+      {/* saffron glow behind the brand */}
+      <View pointerEvents="none" style={s.glow} />
 
       <View style={s.brand}>
-        <View style={s.brandLogo}><Image source={LOGO} style={{ width: 30, height: 30 }} resizeMode="contain" /></View>
-        <View>
-          <Text style={s.brandName}>ARAVAI MASALA</Text>
+        <LinearGradient colors={['#F4B740', '#D8461B']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.logo}>
+          <Image source={LOGO} style={{ width: 26, height: 26 }} resizeMode="contain" />
+        </LinearGradient>
+        <View style={{ flex: 1 }}>
+          <Text style={s.brandName}>Aravai Masala</Text>
           <Text style={s.brandSub}>Manufacturing Suite</Text>
         </View>
       </View>
 
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 12 }} showsVerticalScrollIndicator={false}>
-        <Row on={homeOn} gold icon="view-dashboard" label="Dashboard" onPress={() => navRef.isReady() && navRef.navigate('Home')} />
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 16 }} showsVerticalScrollIndicator={false}>
+        <Row on={homeOn} icon="view-dashboard-outline" label="Dashboard" onPress={() => navRef.isReady() && navRef.navigate('Home')} />
         {groups.map((g) => {
           const expanded = isOpen(g);
           return (
-            <View key={g.title} style={{ marginTop: 18 }}>
+            <View key={g.title} style={{ marginTop: 14 }}>
               <Pressable onPress={() => toggle(g)} accessibilityRole="button" accessibilityState={{ expanded }} accessibilityLabel={g.title}
-                style={({ hovered }) => [s.labelRow, hovered && { opacity: 0.8 }]}>
-                <Text style={s.label}>{g.title.toUpperCase()}</Text>
-                <View style={s.labelLine} />
-                <MCI name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={GOLD} style={{ marginLeft: 6 }} />
+                style={({ hovered }) => [s.groupHead, hovered && { opacity: 1 }]}>
+                <Text style={s.groupTitle}>{g.title}</Text>
+                <View style={{ flex: 1 }} />
+                <MCI name={expanded ? 'chevron-down' : 'chevron-right'} size={15} color={COLORS.inkMute} />
               </Pressable>
               {expanded && g.items.map((item) => (
                 <Row key={item.module} on={isActive(item)} icon={ICON[item.module]} label={item.label} soon={!item.screen} onPress={() => go(item)} />
@@ -87,13 +85,13 @@ export default function Sidebar({ navRef, current }) {
       </ScrollView>
 
       <View style={s.footer}>
-        <View style={s.avatar}><Text style={s.avatarText}>{(user.full_name || '?').charAt(0).toUpperCase()}</Text></View>
+        <View style={s.avatar}><Text style={s.avatarText}>{(user.full_name || '?').trim().charAt(0).toUpperCase()}</Text></View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={s.name} numberOfLines={1}>{user.full_name}</Text>
           <Text style={s.role} numberOfLines={1}>{user.role_name}</Text>
         </View>
-        <Pressable onPress={logout} accessibilityLabel="Logout" style={({ hovered }) => [s.logout, hovered && { backgroundColor: 'rgba(255,255,255,0.18)' }]}>
-          <MCI name="logout" size={18} color="#fff" />
+        <Pressable onPress={logout} accessibilityLabel="Logout" style={({ hovered }) => [s.logout, hovered && { backgroundColor: 'rgba(255,255,255,0.12)' }]}>
+          <MCI name="logout" size={17} color={COLORS.inkText} />
         </Pressable>
       </View>
     </LinearGradient>
@@ -101,29 +99,26 @@ export default function Sidebar({ navRef, current }) {
 }
 
 const s = StyleSheet.create({
-  wrap: { width: SIDEBAR_W, height: '100%' },
-  deco: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 210, opacity: 0.85 },
-  brand: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 20, paddingBottom: 18 },
-  brandLogo: { width: 44, height: 44, borderRadius: 13, backgroundColor: '#FFF4E0', alignItems: 'center', justifyContent: 'center', marginRight: 11 },
-  brandName: { color: '#fff', fontWeight: '900', fontSize: 14.5, letterSpacing: 1.3 },
-  brandSub: { color: 'rgba(255,255,255,0.8)', fontSize: 11, fontWeight: '600', marginTop: 2 },
-  labelRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 6, marginLeft: 12, marginRight: 6, paddingVertical: 4 },
-  label: { color: GOLD, fontSize: 11.5, fontWeight: '900', letterSpacing: 1.1 },
-  labelLine: { flex: 1, height: 1, backgroundColor: 'rgba(242,169,0,0.55)', marginLeft: 10 },
-  iconBox: { width: 24, alignItems: 'center', justifyContent: 'center' },
-  row: { flexDirection: 'row', alignItems: 'center', minHeight: 42, paddingVertical: 6, paddingHorizontal: 12, borderRadius: 12, marginBottom: 2, overflow: 'hidden' },
-  rowHover: { backgroundColor: 'rgba(255,255,255,0.07)' },
-  rowOn: { backgroundColor: 'rgba(255,255,255,0.16)' },
-  rowGold: { backgroundColor: GOLD },
-  bar: { position: 'absolute', left: 0, top: 8, bottom: 8, width: 3.5, borderTopRightRadius: 3, borderBottomRightRadius: 3, backgroundColor: GOLD },
-  rowText: { flex: 1, marginLeft: 12, color: '#FFFFFF', fontSize: 14, lineHeight: 18, fontWeight: '700', letterSpacing: 0.1 },
-  rowTextOn: { color: '#FFD98A', fontWeight: '900' },
-  soon: { backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 8, paddingHorizontal: 6, paddingVertical: 1 },
-  soonText: { fontSize: 9, color: 'rgba(255,255,255,0.85)', fontWeight: '800', letterSpacing: 0.7 },
-  footer: { flexDirection: 'row', alignItems: 'center', margin: 12, padding: 10, borderRadius: 16, backgroundColor: 'rgba(0,0,0,0.28)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
-  avatar: { width: 38, height: 38, borderRadius: 19, backgroundColor: GOLD, alignItems: 'center', justifyContent: 'center', marginRight: 10 },
-  avatarText: { color: DARK, fontWeight: '900', fontSize: 16 },
-  name: { fontWeight: '800', color: '#fff', fontSize: 13.5 },
-  role: { color: 'rgba(255,255,255,0.8)', fontSize: 11.5, fontWeight: '600', marginTop: 1 },
-  logout: { width: 36, height: 36, borderRadius: 11, backgroundColor: 'rgba(255,255,255,0.1)', alignItems: 'center', justifyContent: 'center', marginLeft: 6 },
+  wrap: { width: SIDEBAR_W, height: '100%', overflow: 'hidden', borderRightWidth: 1, borderRightColor: '#000' },
+  glow: { position: 'absolute', top: -120, left: -60, width: 260, height: 260, borderRadius: 130, backgroundColor: 'rgba(233,162,31,0.10)' },
+  brand: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 18, paddingTop: 20, paddingBottom: 16 },
+  logo: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
+  brandName: { fontFamily: FONT.display, color: '#fff', fontWeight: '800', fontSize: 16, letterSpacing: -0.2 },
+  brandSub: { color: COLORS.inkMute, fontSize: 11.5, fontWeight: '600', marginTop: 1 },
+  groupHead: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6, opacity: 0.9 },
+  groupTitle: { color: COLORS.inkMute, fontSize: 11, fontWeight: '700', letterSpacing: 1.1, textTransform: 'uppercase' },
+  row: { flexDirection: 'row', alignItems: 'center', height: 38, paddingHorizontal: 12, borderRadius: 9, marginBottom: 1 },
+  rowHover: { backgroundColor: 'rgba(255,255,255,0.05)' },
+  rowOn: { backgroundColor: 'rgba(233,162,31,0.12)' },
+  marker: { position: 'absolute', left: -12, top: 9, bottom: 9, width: 3, borderTopRightRadius: 3, borderBottomRightRadius: 3, backgroundColor: SAFFRON },
+  rowText: { flex: 1, marginLeft: 12, color: COLORS.inkText, fontSize: 13.5, fontWeight: '500' },
+  rowTextOn: { color: '#fff', fontWeight: '700' },
+  soon: { backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1 },
+  soonText: { fontSize: 9, color: COLORS.inkMute, fontWeight: '800', letterSpacing: 0.7 },
+  footer: { flexDirection: 'row', alignItems: 'center', margin: 12, padding: 10, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)' },
+  avatar: { width: 36, height: 36, borderRadius: 10, backgroundColor: SAFFRON, alignItems: 'center', justifyContent: 'center', marginRight: 10 },
+  avatarText: { color: COLORS.ink, fontWeight: '900', fontSize: 15 },
+  name: { fontWeight: '700', color: '#fff', fontSize: 13.5 },
+  role: { color: COLORS.inkMute, fontSize: 11.5, fontWeight: '500', marginTop: 1 },
+  logout: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginLeft: 6 },
 });

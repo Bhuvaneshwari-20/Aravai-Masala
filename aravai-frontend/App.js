@@ -37,6 +37,7 @@ import OverviewBatchScreen from './src/screens/overview/OverviewBatchScreen';
 import MeshListScreen from './src/screens/mesh/MeshListScreen';
 import NotificationCenter from './src/components/NotificationCenter';
 import ProcessLossScreen from './src/screens/tracking/ProcessLossScreen';
+import FinishedGoodsStockScreen from './src/screens/stock/FinishedGoodsStockScreen';
 
 import { usePushNotifications } from './src/pushNotifications';
 import { Platform } from 'react-native';
@@ -44,6 +45,7 @@ import PurchaseOrderScreen from './src/screens/quotation/PurchaseOrderScreen';
 import MachineQrScreen from './src/screens/machine/MachineQrScreen';
 import SalesDashboardScreen from './src/screens/sales/SalesDashboardScreen';
 import SalesEntryScreen from './src/screens/sales/SalesEntryScreen';
+import SalesDeliveryScreen from './src/screens/sales/SalesDeliveryScreen';
 import SalesHistoryScreen from './src/screens/sales/SalesHistoryScreen';
 import SalesReturnScreen from './src/screens/sales/SalesReturnScreen';
 import SalesReportScreen from './src/screens/sales/SalesReportScreen';
@@ -117,10 +119,12 @@ function Root() {
    <Stack.Screen name="ProcessLossList" component={ProcessLossScreen} options={{ title: 'Process Yield & Loss' }} />
    <Stack.Screen name="IndentList" component={IndentScreen} options={{ title: 'Indent' }} />
    <Stack.Screen name="SalesDashboard" component={SalesDashboardScreen} options={{ title: 'Sales Dashboard' }} />
-   <Stack.Screen name="SalesEntry" component={SalesEntryScreen} options={{ title: 'New Sales Entry' }} />
+   <Stack.Screen name="SalesEntry" component={SalesEntryScreen} options={{ title: 'Sales Entry' }} />
+   <Stack.Screen name="SalesDelivery" component={SalesDeliveryScreen} options={{ title: 'Sales Delivery' }} />
    <Stack.Screen name="SalesHistory" component={SalesHistoryScreen} options={{ title: 'Sales History' }} />
-   <Stack.Screen name="SalesReturn" component={SalesReturnScreen} options={{ title: 'Sales Return' }} />
-   <Stack.Screen name="SalesReport" component={SalesReportScreen} options={{ title: 'Monthly Sales & Profit' }} />
+   <Stack.Screen name="SalesReturn" component={SalesReturnScreen} options={{ title: 'Sales Returns' }} />
+   <Stack.Screen name="SalesReport" component={SalesReportScreen} options={{ title: 'Business Reports' }} />
+   <Stack.Screen name="FinishedGoodsStock" component={FinishedGoodsStockScreen} />
 
  <Stack.Screen name="QuotationList" component={QuotationScreen} options={{ title: 'Vendor Quotation' }} />
       

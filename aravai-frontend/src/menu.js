@@ -19,15 +19,15 @@ export const MENU = [
   { module: 'quotation', label: 'Vendor Quotation', icon: '📑', color: '#6D28D9', screen: 'QuotationList' },
   { module: 'po', label: 'Purchase Order', icon: '🧾', color: '#6D28D9', screen: 'POList' },
   { module: 'grn', label: 'GRN', icon: '📥', color: '#16A34A' },
-  { module: 'finished_goods', label: 'Finished Goods Stock', icon: '✅', color: '#22C55E' },
+  { module: 'finished_goods', label: 'Finished Goods Stock', icon: '✅', color: '#22C55E', screen: 'FinishedGoodsStock' },
   { module: 'reports', label: 'Reports', icon: '📈', color: '#6366F1' },
   // ---- Sales Management ----
   { module: 'sales_dashboard', label: 'Sales Dashboard', icon: '📊', color: '#047857', screen: 'SalesDashboard' },
-  { module: 'sales_entry', label: 'New Sales Entry', icon: '🧾', color: '#047857', screen: 'SalesEntry' },
+  { module: 'sales_entry', label: 'Sales Entry', icon: '🧾', color: '#047857', screen: 'SalesEntry' },
   { module: 'sales_delivery', label: 'Sales Delivery', icon: '🚚', color: '#2F80ED', screen: 'SalesDelivery' },
+  { module: 'sales_return', label: 'Sales Returns', icon: '↩️', color: '#C62828', screen: 'SalesReturn' },
+  { module: 'sales_report', label: 'Business Reports', icon: '📈', color: '#6D28D9', screen: 'SalesReport' },
   { module: 'sales_history', label: 'Sales History', icon: '🕘', color: '#0E7490', screen: 'SalesHistory' },
-  { module: 'sales_return', label: 'Sales Return', icon: '↩️', color: '#C62828', screen: 'SalesReturn' },
-  { module: 'sales_report', label: 'Monthly Sales & Profit', icon: '📈', color: '#6D28D9', screen: 'SalesReport' },
   { module: 'users', label: 'Users & Permissions', icon: '👤', color: '#0F766E', screen: 'AccountList' },
 ];
 
@@ -38,7 +38,7 @@ export const GROUPS = [
    { title: 'Purchase Management', icon: 'cart-arrow-down', color: '#B45309', modules: ['purchase','quotation','po', 'grn'] },
   { title: 'Production', icon: 'factory', color: '#D97706', modules: ['batching', 'filtering', 'roasting', 'grinding', 'blending', 'packing'] },
   { title: 'Stock & Tracking', icon: 'chart-box', color: '#6D28D9', modules: ['stock', 'finished_goods', 'tracking', 'process_loss', 'reports'] },
-  { title: 'Sales Management', icon: 'cart', color: '#047857', modules: ['sales_dashboard', 'sales_entry', 'sales_delivery', 'sales_history', 'sales_return', 'sales_report'] },
+  { title: 'Sales Management', icon: 'cart', color: '#047857', modules: ['sales_dashboard', 'sales_entry', 'sales_delivery', 'sales_return', 'sales_report'] },
   { title: 'Admin', icon: 'shield-account', color: '#BE185D', modules: ['users'] },
 ];
 
