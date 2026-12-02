@@ -52,8 +52,7 @@ import SalesReportScreen from './src/screens/sales/SalesReportScreen';
 import IndentScreen from './src/screens/purchase/IndentScreen';
 import { linking } from './src/linking';
 import QuotationScreen from './src/screens/quotation/QuotationScreen';
- import ProductionPrepScreen from './src/screens/production/ProductionPrepScreen';
-
+import GRNScreen from './src/screens/grn/GRNScreen';
 
 const Stack = createNativeStackNavigator();
 const navRef = createNavigationContainerRef();
@@ -128,10 +127,9 @@ function Root() {
 
  <Stack.Screen name="QuotationList" component={QuotationScreen} options={{ title: 'Vendor Quotation' }} />
 
-
-<Stack.Screen name="PreparationList" component={ProductionPrepScreen} />
       
       <Stack.Screen name="POList" component={PurchaseOrderScreen} />
+      <Stack.Screen name="GRNList" component={GRNScreen} options={{ title: 'GRN' }} />
       </Stack.Navigator>
     </NavigationContainer>
     </View>
@@ -153,4 +151,4 @@ export default function App() {
       </PaperProvider>
     </SafeAreaProvider>
   );
-}
+} 

@@ -19,7 +19,7 @@ export const MENU = [
   { module: 'purchase', label: 'Indent', icon: '🛒', color: '#0F766E', screen: 'IndentList' },
   { module: 'quotation', label: 'Vendor Quotation', icon: '📑', color: '#6D28D9', screen: 'QuotationList' },
   { module: 'po', label: 'Purchase Order', icon: '🧾', color: '#6D28D9', screen: 'POList' },
-  { module: 'grn', label: 'GRN', icon: '📥', color: '#16A34A' },
+ { module: 'grn', label: 'GRN', icon: '📥', color: '#16A34A', screen: 'GRNList' },
   { module: 'finished_goods', label: 'Finished Goods Stock', icon: '✅', color: '#22C55E', screen: 'FinishedGoodsStock' },
   { module: 'reports', label: 'Reports', icon: '📈', color: '#6366F1' },
   // ---- Sales Management ----
