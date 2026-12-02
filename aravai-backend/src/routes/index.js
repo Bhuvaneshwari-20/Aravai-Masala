@@ -27,4 +27,5 @@ router.use('/indents', require('./indents'));
 router.use('/sales', require('./sales'));
 router.use('/quotations', require('./quotations'));
 router.use('/purchase-orders', require('./purchaseOrders'));
+router.use('/grn', require('./grn'));
 module.exports = router;
