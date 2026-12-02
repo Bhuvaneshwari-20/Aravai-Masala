@@ -21,7 +21,6 @@ export const MENU = [
   { module: 'po', label: 'Purchase Order', icon: '🧾', color: '#6D28D9', screen: 'POList' },
  { module: 'grn', label: 'GRN', icon: '📥', color: '#16A34A', screen: 'GRNList' },
   { module: 'finished_goods', label: 'Finished Goods Stock', icon: '✅', color: '#22C55E', screen: 'FinishedGoodsStock' },
-  { module: 'reports', label: 'Reports', icon: '📈', color: '#6366F1' },
   // ---- Sales Management ----
   { module: 'sales_dashboard', label: 'Sales Dashboard', icon: '📊', color: '#047857', screen: 'SalesDashboard' },
   { module: 'sales_entry', label: 'Sales Entry', icon: '🧾', color: '#047857', screen: 'SalesEntry' },
@@ -38,7 +37,7 @@ export const GROUPS = [
   { title: 'Masters', icon: 'database', color: '#C62828', modules: ['material', 'vendor', 'recipe', 'product', 'machine'] },
    { title: 'Purchase Management', icon: 'cart-arrow-down', color: '#B45309', modules: ['purchase','quotation','po', 'grn'] },
   { title: 'Production', icon: 'factory', color: '#D97706', modules: ['production_prep', 'batching', 'filtering', 'roasting', 'grinding', 'blending', 'packing'] },
-  { title: 'Stock & Tracking', icon: 'chart-box', color: '#6D28D9', modules: ['stock', 'finished_goods', 'tracking', 'process_loss', 'reports'] },
+  { title: 'Stock & Tracking', icon: 'chart-box', color: '#6D28D9', modules: ['stock', 'finished_goods', 'tracking', 'process_loss'] },
   { title: 'Sales Management', icon: 'cart', color: '#047857', modules: ['sales_dashboard', 'sales_entry', 'sales_delivery', 'sales_return', 'sales_report'] },
   { title: 'Admin', icon: 'shield-account', color: '#BE185D', modules: ['users'] },
 ];

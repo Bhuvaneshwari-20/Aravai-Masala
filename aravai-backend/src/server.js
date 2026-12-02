@@ -10,6 +10,12 @@ await require('./utils/ensureRoastPartner')(pool);
   await require('./utils/ensureRoastGroups')(pool); // roasting groups of a batch (group table + members, one group per material per batch) // adds batching_details.roast_partner_of (saved roasting pairs); lets batch_master.process_mode accept SIMULTANEOUS
   await require('./utils/ensureBatchRoastingMode')(pool);// adds batch_master.roasting_mode (DIRECT / AFTER_FILTERING / PARALLEL) if missing
   
+  try { await require('./utils/ensureQuotationAwards')(pool); }
+catch (e) { console.error(`WARNING: quotation awards table could not be created: ${e.message}`); }
+
+
+  try { await require('./utils/ensureGrn')(pool); }   // GRN columns + stock ledger grn_no
+  catch (e) { console.error(`WARNING: GRN tables could not be updated: ${e.message}`); }
     try { await require('./utils/ensureMaterialUnits')(pool); } // creates material_units (the Unit dropdown list) if missing
   catch (e) { console.error(`WARNING: material units table could not be created: ${e.message}`); }// adds batch_master.roasting_mode (DIRECT / AFTER_FILTERING / PARALLEL) if missing
     try { await require('./utils/ensureRoastTime')(pool); } // adds materials.roast_seconds + batching_details.roast_seconds if missing
