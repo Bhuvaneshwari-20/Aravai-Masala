@@ -17,6 +17,7 @@ module.exports = async (pool) => {
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY (quotation_id), KEY (vendor_id)
   )`);
+  
   await pool.query(`CREATE TABLE IF NOT EXISTS po_items (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     po_id INT UNSIGNED NOT NULL,
@@ -35,4 +36,14 @@ module.exports = async (pool) => {
     advance DECIMAL(14,2) NOT NULL DEFAULT 0,
     KEY (po_id)
   )`);
+  await pool.query(`
+  ALTER TABLE po_master
+  MODIFY status ENUM(
+    'PENDING',
+    'APPROVED',
+    'REJECTED',
+    'OPEN',
+    'CANCELLED'
+  ) NOT NULL DEFAULT 'PENDING'
+`);
 };

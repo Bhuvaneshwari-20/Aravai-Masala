@@ -217,7 +217,19 @@ function NewQuotation({ onSaved, editing, onCancelEdit }) {
       {/* 1 - indent */}
       <View style={s.panel}>
         <StepHead n="1" title="Approved indent" sub="Pick the indent you want prices for" />
-        <SelectField label="Indent *" value={indentId} options={indentOptions} onChange={setIndentId} disabled={!!editing} />
+<View style={{
+  width: 380,
+  maxWidth: '100%',
+  alignSelf: 'flex-start',
+}}>
+  <SelectField
+    label="Indent *"
+    value={indentId}
+    options={indentOptions}
+    onChange={setIndentId}
+    disabled={!!editing}
+  />
+</View>
         {!indents.length && <Text style={s.muted}>No approved indent yet. Approve an indent first.</Text>}
 
 {ctx && (
@@ -328,9 +340,35 @@ function NewQuotation({ onSaved, editing, onCancelEdit }) {
                 {!vd ? <Text style={s.muted}>Choose the vendor.</Text> : (<>
 <ScrollView horizontal showsHorizontalScrollIndicator={false}>
   <View style={{ minWidth: 1000, flex: 1 }}>
-    <LinearGradient colors={HEAD} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.tHead}>
-      {COLS.map((c) => <Text key={c.label} style={[s.th, cell(c), { textAlign: c.right ? 'right' : 'left' }]}>{c.label}</Text>)}
-    </LinearGradient>
+<LinearGradient
+  colors={HEAD_LIGHT}
+  start={{ x: 0, y: 0 }}
+  end={{ x: 1, y: 0 }}
+  style={[s.tHead, {
+    borderRadius: 12,
+    paddingVertical: 13,
+    paddingHorizontal: 10,
+  }]}
+>
+  {COLS.map((c) => (
+    <Text
+      key={c.label}
+      style={[
+        s.th,
+        cell(c),
+        {
+          color: '#475569',
+          letterSpacing: 0.8,
+          fontSize: 11.5,
+          fontWeight: '800',
+          textAlign: c.right ? 'right' : 'left',
+        },
+      ]}
+    >
+      {c.label}
+    </Text>
+  ))}
+</LinearGradient>
     {ctx.items.map((it) => {
       const supplies = vd.material_ids.includes(it.material_id);
       const r = b.rows[it.id] || EMPTY;
@@ -338,8 +376,22 @@ function NewQuotation({ onSaved, editing, onCancelEdit }) {
       const q = Number(r.qty) > 0 ? Number(r.qty) : need;       // blank = the full need
       const a = calc(q, r);
       return (
-        <View key={it.id} style={[s.tRow, !supplies && { opacity: 0.45 }]}>
-          <View style={cw('Material')}><Text style={[s.td, { fontWeight: '800', color: '#222' }]}>{it.material_name}</Text>{!supplies && <Text style={s.mfLabel}>not supplied by this vendor</Text>}</View>
+<View
+  key={it.id}
+  style={[
+    s.tRow,
+    {
+      paddingVertical: 14,
+      paddingHorizontal: 10,
+      borderBottomColor: '#EEF2F7',
+      backgroundColor: ctx.items.indexOf(it) % 2 === 1
+        ? '#FAFBFC'
+        : '#FFFFFF',
+    },
+    !supplies && { opacity: 0.45 },
+  ]}
+>
+            <View style={cw('Material')}><Text style={[s.td, { fontWeight: '800', color: '#222' }]}>{it.material_name}</Text>{!supplies && <Text style={s.mfLabel}>not supplied by this vendor</Text>}</View>
           <Text style={[s.td, cw('Need'), { textAlign: 'right' }]}>{fmt(it.required_qty)} {it.unit}</Text>
           <View style={cw('Qty')}>{supplies && <In numeric value={r.qty === undefined ? String(need) : r.qty} placeholder={String(need)} onChange={(t) => setRow(b.key, it.id, { qty: t })} />}</View>
           <View style={cw('Unit price')}>{supplies && <In numeric value={r.unit_price} onChange={(t) => setRow(b.key, it.id, { unit_price: t })} />}</View>

@@ -6,7 +6,8 @@ const v = require('../utils/validate');
 const num = (x) => (x === null || x === undefined || x === '' ? 0 : Number(x));
 const r2 = (n) => Math.round(n * 100) / 100;
 const needEmail = () => process.env.REQUIRE_EMAIL_FOR_PO === 'true';
-
+const notificationService = require('./notificationService');
+const { SUPER } = require('../utils/roles');
 // one entry per (approved quotation, awarded vendor) that has no active PO yet
 async function approvedQuotations() {
   const [rows] = await pool.query(
@@ -68,7 +69,8 @@ async function list(q) {
   const s = v.clean(q.search);
   if (s) { where.push('(p.po_no LIKE ? OR qm.quotation_no LIKE ? OR vd.vendor_name LIKE ?)'); args.push(`%${s}%`, `%${s}%`, `%${s}%`); }
   const st = String(q.status || '').toUpperCase();
-  if (['OPEN', 'CANCELLED'].includes(st)) { where.push('p.status = ?'); args.push(st); }
+  if (['PENDING', 'APPROVED', 'REJECTED', 'OPEN', 'CANCELLED'].includes(st)) {
+     where.push('p.status = ?'); args.push(st); }
   const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const [rows] = await pool.query(
     `SELECT p.id, p.po_no, p.status, p.net_amount, DATE_FORMAT(p.po_date, '%Y-%m-%d') AS po_date, DATE_FORMAT(p.delivery_date, '%Y-%m-%d') AS delivery_date,
@@ -96,7 +98,7 @@ async function create(body, userId, ip) {
   const qid = v.toId(body.quotation_id, 'quotation');
   const vendorId = v.toId(body.vendor_id, 'vendor');
   const terms = v.optStr(body.terms, 'Terms', 4000) || null;
-  return withTransaction(async (conn) => {
+  const result = await withTransaction(async (conn) => {
     await conn.query('SELECT id FROM quotations WHERE id = ? FOR UPDATE', [qid]);   // stops two POs for the same quotation + vendor
     const [[dup]] = await conn.query("SELECT po_no FROM po_master WHERE quotation_id = ? AND vendor_id = ? AND status <> 'CANCELLED'", [qid, vendorId]);
     if (dup) throw new AppError(`${dup.po_no} is already raised for this vendor`, 409);
@@ -135,8 +137,12 @@ const lines = items.map((it) => {
       : new Date(Date.now() + Number(qv.delivery_days || 0) * 86400000).toISOString().slice(0, 10);
 
     const [r] = await conn.query(
-      `INSERT INTO po_master (quotation_id, indent_id, vendor_id, po_date, delivery_date, grn_type, freight, terms, total_amount, net_amount, created_by)
-       VALUES (?,?,?,CURDATE(),?,?,?,?,?,?,?)`,
+`INSERT INTO po_master (
+  quotation_id, indent_id, vendor_id, po_date,
+  delivery_date, grn_type, freight, terms,
+  total_amount, net_amount, created_by, status
+)
+VALUES (?,?,?,CURDATE(),?,?,?,?,?,?,?,'PENDING')`,
       [qid, q.indent_id, qv.vendor_id, delivery, qv.grn_type, freight, terms, gross, net, userId]);
     const no = `PO-${new Date().getFullYear()}-${String(r.insertId).padStart(4, '0')}`;
     await conn.query('UPDATE po_master SET po_no = ? WHERE id = ?', [no, r.insertId]);
@@ -148,7 +154,41 @@ const lines = items.map((it) => {
     }
     await audit({ userId, action: 'CREATE', table: 'po_master', recordId: r.insertId, newValues: { po_no: no, quotation_id: qid, vendor_id: vendorId }, ip }, conn);
     return detail(r.insertId, conn);
+});
+
+// Transaction is committed before sending notifications.
+try {
+  const [approvers] = await pool.query(
+    `SELECT DISTINCT a.user_id
+       FROM approval_assignments a
+       JOIN users u ON u.id = a.user_id
+      WHERE a.step_key = ?
+        AND u.is_active = 1`,
+    ['purchase_order']
+  );
+
+  const approverIds = approvers.map((x) => Number(x.user_id));
+
+  await notificationService.notify({
+    type: 'PURCHASE_ORDER_APPROVAL',
+    severity: 'warning',
+    title: 'Purchase Order Approval Required',
+    message: `Purchase Order ${result.po.po_no} is waiting for your approval.`,
+    screen: 'PurchaseOrders',
+    params: {
+      po_id: result.po.id
+    },
+    dedupeKey: `po-approval-${result.po.id}`,
+    userIds: approverIds,
+    roles: [SUPER],
+    phone: true
   });
+} catch (e) {
+  // PO is already saved. Notification failure must not undo PO creation.
+  console.error('PO approval notification failed:', e.message);
+}
+
+return result;
 }
 
 async function cancel(idRaw, userId, ip) {
@@ -159,6 +199,127 @@ async function cancel(idRaw, userId, ip) {
   return detail(id);
 }
 
+
+const decidePO = async (action) => {
+  setBusy(true);
+
+  try {
+    await api.post(`/purchase-orders/${id}/${action}`);
+
+    toast(
+      action === 'approve'
+        ? 'Purchase order approved'
+        : 'Purchase order rejected'
+    );
+
+    onChanged();
+    onDismiss();
+  } catch (e) {
+    toast(errMsg(e));
+  }
+
+  setBusy(false);
+};
+
+async function decide(idRaw, userId, ip, decision) {
+  const id = v.toId(idRaw, 'purchase order');
+
+  // First update the PO and commit the transaction.
+  const result = await withTransaction(async (conn) => {
+    const [[po]] = await conn.query(
+      `SELECT id, po_no, status, created_by
+         FROM po_master
+        WHERE id = ?
+        FOR UPDATE`,
+      [id]
+    );
+
+    if (!po) {
+      throw new AppError('Purchase order not found', 404);
+    }
+
+    if (po.status !== 'PENDING') {
+      throw new AppError(
+        'Only pending purchase orders can be approved or rejected',
+        409
+      );
+    }
+
+    await conn.query(
+      'UPDATE po_master SET status = ? WHERE id = ?',
+      [decision, id]
+    );
+
+    await audit({
+      userId,
+      action: decision,
+      table: 'po_master',
+      recordId: id,
+      oldValues: { status: 'PENDING' },
+      newValues: { status: decision },
+      ip
+    }, conn);
+
+    return {
+      detail: await detail(id, conn),
+      creatorId: Number(po.created_by)
+    };
+  });
+
+  // Transaction is committed. Now notify both users.
+  try {
+    const approved = decision === 'APPROVED';
+
+    const title = approved
+      ? 'Purchase Order Approved'
+      : 'Purchase Order Rejected';
+
+    // Notify the person who created the PO.
+    await notificationService.notify({
+      type: `PURCHASE_ORDER_${decision}`,
+      severity: approved ? 'success' : 'danger',
+      title,
+      message: `Purchase Order ${result.detail.po.po_no} has been ${decision.toLowerCase()}.`,
+      screen: 'PurchaseOrders',
+      params: { po_id: id },
+      dedupeKey: `po-${decision}-${id}`,
+      userIds: [result.creatorId],
+      phone: true
+    });
+
+    // Notify the person who approved/rejected it.
+    // Avoid sending twice if the creator and approver are the same user.
+    if (Number(userId) !== result.creatorId) {
+      await notificationService.notify({
+        type: `PURCHASE_ORDER_${decision}`,
+        severity: approved ? 'success' : 'danger',
+        title: approved
+          ? 'You Approved a Purchase Order'
+          : 'You Rejected a Purchase Order',
+        message: `You have ${decision.toLowerCase()} Purchase Order ${result.detail.po.po_no}.`,
+        screen: 'PurchaseOrders',
+        params: { po_id: id },
+        dedupeKey: `po-${decision}-${id}`,
+        userIds: [Number(userId)],
+        phone: true
+      });
+    }
+
+  } catch (e) {
+    console.error('PO decision notification failed:', e);
+  }
+
+  return result.detail;
+}
+
+
+async function approve(id, userId, ip) {
+  return decide(id, userId, ip, 'APPROVED');
+}
+
+async function reject(id, userId, ip) {
+  return decide(id, userId, ip, 'REJECTED');
+}
 // every active PO of one indent (for "Print all POs of the indent")
 async function byIndent(indentRaw) {
   const id = v.toId(indentRaw, 'indent');
@@ -169,4 +330,13 @@ async function byIndent(indentRaw) {
 }
 
 
-module.exports = { approvedQuotations, prefill, list, detail, create, cancel };
+module.exports = {
+  approvedQuotations,
+  prefill,
+  list,
+  detail,
+  create,
+  cancel,
+  approve,
+  reject
+};

@@ -27,8 +27,25 @@ const COLS = [
   { label: 'Subject', flex: 2 }, { label: 'Advance', flex: 1 },
 ];
 const cell = (c) => ({ flex: c.flex, paddingHorizontal: 4 });
-const ST = { OPEN: { label: 'Open', fg: '#15803D', bg: '#DCFCE7' }, CANCELLED: { label: 'Cancelled', fg: '#6B7280', bg: '#F3F4F6' } };
-const Pill = ({ status }) => { const t = ST[status] || ST.CANCELLED; return <View style={[s.pill, { backgroundColor: t.bg }]}><Text style={[s.pillText, { color: t.fg }]}>{t.label}</Text></View>; };
+const ST = {
+  PENDING: { label: 'Pending Approval', fg: '#B45309', bg: '#FEF3C7' },
+  APPROVED: { label: 'Approved', fg: '#15803D', bg: '#DCFCE7' },
+  REJECTED: { label: 'Rejected', fg: '#DC2626', bg: '#FEE2E2' },
+  OPEN: { label: 'Open', fg: '#15803D', bg: '#DCFCE7' },
+  CANCELLED: { label: 'Cancelled', fg: '#6B7280', bg: '#F3F4F6' },
+};
+
+const Pill = ({ status }) => {
+  const t = ST[status] || ST.PENDING;
+
+  return (
+    <View style={[s.pill, { backgroundColor: t.bg }]}>
+      <Text style={[s.pillText, { color: t.fg }]}>
+        {t.label}
+      </Text>
+    </View>
+  );
+};
 const StepHead = ({ n, title, sub }) => (
   <View style={s.stepHead}>
     <View style={s.stepNo}><Text style={s.stepNoText}>{n}</Text></View>
@@ -95,7 +112,14 @@ function AddPO({ onSaved }) {
     <ScrollView contentContainerStyle={{ padding: 12, paddingBottom: 60 }}>
       <View style={s.panel}>
         <StepHead n="1" title="Approved quotation" sub="One entry per awarded vendor that does not have a purchase order yet" />
-        <SelectField label="Quotation / vendor *" value={sel} options={opts} onChange={setSel} />
+<View style={s.selectWrapper}>
+  <SelectField
+    label="Quotation / vendor *"
+    value={sel}
+    options={opts}
+    onChange={setSel}
+  />
+</View>
         {!quos.length && <Text style={s.muted}>No approved quotation is waiting for a purchase order.</Text>}
       </View>
       {!!err && <Text style={s.err}>{err}</Text>}
@@ -104,40 +128,114 @@ function AddPO({ onSaved }) {
         <View style={s.panel}>
           <StepHead n="2" title="Materials & vendor" sub="Only the materials awarded to this vendor, at the approved prices" />
           <Text style={s.vendor}>{d.vendor.vendor_name} <Text style={s.mfLabel}>({d.vendor.vendor_code})</Text></Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <View style={{ minWidth: 900, flex: 1 }}>
-              <LinearGradient colors={HEAD} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.tHead}>
-                {COLS.map((c) => <Text key={c.label} style={[s.th, cell(c), { textAlign: c.right ? 'right' : 'left' }]}>{c.label}</Text>)}
-              </LinearGradient>
-              {d.items.map((it) => {
-                const advErr = advanceError(it);
-                return (
-                  <View key={it.indent_item_id} style={s.tRow}>
-                    <Text style={[s.td, cell(COLS[0]), { fontWeight: '800', color: '#222' }]}>{it.material_name}</Text>
-                    <Text style={[s.td, cell(COLS[1]), { textAlign: 'right' }]}>{fmt(it.qty)} {it.unit}</Text>
-                    <Text style={[s.td, cell(COLS[2]), { textAlign: 'right' }]}>{money(it.unit_price)}</Text>
-                    <Text style={[s.td, cell(COLS[3]), { textAlign: 'right' }]}>{it.disc_pct}</Text>
-                    <Text style={[s.td, cell(COLS[4]), { textAlign: 'right' }]}>{it.gst_pct}</Text>
-                    <Text style={[s.td, cell(COLS[5]), { textAlign: 'right', fontWeight: '800' }]}>{money(it.net_amount)}</Text>
-                    <View style={cell(COLS[6])}>
-                      <TextInput value={rows[it.indent_item_id]?.subject || ''} onChangeText={(t) => setRow(it.indent_item_id, { subject: t })} style={s.input} />
-                    </View>
-                    <View style={cell(COLS[7])}>
-                      <TextInput
-                        value={String(rows[it.indent_item_id]?.advance ?? '')}
-                        keyboardType="decimal-pad"
-                        placeholder="0"
-                        placeholderTextColor={COLORS.grey}
-                        onChangeText={(t) => setRow(it.indent_item_id, { advance: t.replace(/[^0-9.]/g, '') })}
-                        style={[s.input, !!advErr && { borderColor: COLORS.danger, borderWidth: 1.5 }]}
-                      />
-                      {!!advErr && <Text style={{ color: COLORS.danger, fontSize: 10, marginTop: 4 }}>{advErr}</Text>}
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
-          </ScrollView>
+
+<ScrollView horizontal showsHorizontalScrollIndicator={false}>
+  <View style={{ minWidth: 900, flex: 1 }}>
+    {/* Table Header */}
+    <View style={s.poTableHead}>
+      {COLS.map((c) => (
+        <Text
+          key={c.label}
+          style={[
+            s.poTh,
+            cell(c),
+            { textAlign: c.right ? 'right' : 'left' },
+          ]}
+        >
+          {c.label}
+        </Text>
+      ))}
+    </View>
+
+    {/* Table Rows */}
+    {d.items.map((it, i) => {
+      const advErr = advanceError(it);
+
+      return (
+        <View
+          key={it.indent_item_id}
+          style={[
+            s.poTableRow,
+            i % 2 === 1 && { backgroundColor: '#FAFBFC' },
+          ]}
+        >
+          <Text style={[
+            s.poTd,
+            cell(COLS[0]),
+            { fontWeight: '800', color: '#0F172A' },
+          ]}>
+            {it.material_name}
+          </Text>
+
+          <Text style={[s.poTd, cell(COLS[1]), { textAlign: 'right' }]}>
+            {fmt(it.qty)} {it.unit}
+          </Text>
+
+          <Text style={[s.poTd, cell(COLS[2]), { textAlign: 'right' }]}>
+            {money(it.unit_price)}
+          </Text>
+
+          <Text style={[s.poTd, cell(COLS[3]), { textAlign: 'right' }]}>
+            {it.disc_pct}
+          </Text>
+
+          <Text style={[s.poTd, cell(COLS[4]), { textAlign: 'right' }]}>
+            {it.gst_pct}
+          </Text>
+
+          <Text style={[
+            s.poTd,
+            cell(COLS[5]),
+            { textAlign: 'right', fontWeight: '800' },
+          ]}>
+            {money(it.net_amount)}
+          </Text>
+
+          <View style={cell(COLS[6])}>
+            <TextInput
+              value={rows[it.indent_item_id]?.subject || ''}
+              onChangeText={(t) =>
+                setRow(it.indent_item_id, { subject: t })
+              }
+              style={s.input}
+            />
+          </View>
+
+          <View style={cell(COLS[7])}>
+            <TextInput
+              value={String(rows[it.indent_item_id]?.advance ?? '')}
+              keyboardType="decimal-pad"
+              placeholder="0"
+              placeholderTextColor={COLORS.grey}
+              onChangeText={(t) =>
+                setRow(it.indent_item_id, {
+                  advance: t.replace(/[^0-9.]/g, ''),
+                })
+              }
+              style={[
+                s.input,
+                !!advErr && {
+                  borderColor: COLORS.danger,
+                  borderWidth: 1.5,
+                },
+              ]}
+            />
+
+            {!!advErr && (
+              <Text style={{
+                color: COLORS.danger,
+                fontSize: 10,
+                marginTop: 4,
+              }}>
+                {advErr}
+              </Text>
+            )}
+          </View>
+        </View>
+      );
+    })}
+  </View>
+</ScrollView>
         </View>
 
         <View style={s.panel}>
@@ -181,6 +279,26 @@ function PODetail({ id, canEdit, onDismiss, onChanged }) {
     catch (e) { setAsk(false); toast(errMsg(e)); }
     setBusy(false);
   };
+  const decidePO = async (action) => {
+  setBusy(true);
+
+  try {
+    await api.post(`/purchase-orders/${id}/${action}`);
+
+    toast(
+      action === 'approve'
+        ? 'Purchase order approved successfully'
+        : 'Purchase order rejected successfully'
+    );
+
+    onChanged();
+    onDismiss();
+  } catch (e) {
+    toast(errMsg(e));
+  } finally {
+    setBusy(false);
+  }
+};
   const printThis = (asPdf) => {
     if (!printPOs([d])) toast('Printing is available in the web version');
     else if (asPdf) toast('In the print window, choose "Save as PDF" as the destination');
@@ -204,6 +322,34 @@ function PODetail({ id, canEdit, onDismiss, onChanged }) {
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <Button mode="outlined" icon="file-pdf-box" textColor="#DC2626" style={s.fBtn} disabled={!d} onPress={() => printThis(true)}>Download PDF</Button>
             <Button mode="outlined" icon="printer" style={s.fBtn} disabled={!d || busy} onPress={printAll}>Print all POs of the indent</Button>
+
+            {p && p.status === 'PENDING' && d?.can_approve && (
+  <>
+    <Button
+      mode="contained"
+      buttonColor="#15803D"
+      icon="check"
+      style={s.fBtn}
+      loading={busy}
+      disabled={busy}
+      onPress={() => decidePO('approve')}
+    >
+      Approve
+    </Button>
+
+    <Button
+      mode="contained"
+      buttonColor="#DC2626"
+      icon="close"
+      style={s.fBtn}
+      loading={busy}
+      disabled={busy}
+      onPress={() => decidePO('reject')}
+    >
+      Reject
+    </Button>
+  </>
+)}
             {p && p.status === 'OPEN' && canEdit && <Button mode="outlined" textColor={COLORS.danger} style={s.fBtn} onPress={() => setAsk(true)}>Cancel PO</Button>}
             <Button mode="outlined" textColor={COLORS.text} style={s.fBtn} onPress={onDismiss}>Close</Button>
           </View>
@@ -263,13 +409,24 @@ function POList({ search, tick, canEdit, onChanged }) {
   const [rows, setRows] = useState(null);
   const [status, setStatus] = useState('');
   const [openId, setOpenId] = useState(null);
+const [canApprove, setCanApprove] = useState(false);
+const load = useCallback(async () => {
+  try {
+    const r = await api.get('/purchase-orders', {
+      params: {
+        search: search || undefined,
+        status: status || undefined
+      }
+    });
 
-  const load = useCallback(async () => {
-    try {
-      const r = await api.get('/purchase-orders', { params: { search: search || undefined, status: status || undefined } });
-      setRows(r.data.data.items);
-    } catch (e) { setRows([]); }
-  }, [search, status]);
+    setRows(r.data.data.items);
+    setCanApprove(!!r.data.data.summary?.can_approve);
+  } catch (e) {
+    setRows([]);
+    setCanApprove(false);
+    toast(errMsg(e));
+  }
+}, [search, status]);
   useFocusEffect(useCallback(() => { load(); }, [load, tick]));
 
   const quickPrint = async (poId, asPdf) => {
@@ -283,7 +440,18 @@ function POList({ search, tick, canEdit, onChanged }) {
   if (rows === null) return <LoadingView />;
   return (
     <ScrollView contentContainerStyle={{ padding: 12, paddingBottom: 40 }}>
-      <StatusTabs value={status} onChange={setStatus} tabs={[['', 'All'], ['OPEN', 'Open'], ['CANCELLED', 'Cancelled']]} />
+<StatusTabs
+  value={status}
+  onChange={setStatus}
+  tabs={[
+    ['', 'All'],
+    ['PENDING', 'Pending Approval'],
+    ['APPROVED', 'Approved'],
+    ['REJECTED', 'Rejected'],
+    ['OPEN', 'Open'],
+    ['CANCELLED', 'Cancelled']
+  ]}
+/>
       <View style={lt.panel}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1, minWidth: '100%' }}>
           <View style={{ flex: 1, minWidth: 980 }}>
@@ -301,7 +469,18 @@ function POList({ search, tick, canEdit, onChanged }) {
                 <Text style={[lt.td, { flex: PCOLS[4][1], paddingHorizontal: 4 }]}>{r.po_date}</Text>
                 <Text style={[lt.td, { flex: PCOLS[5][1], paddingHorizontal: 4 }]}>{money(r.net_amount)}</Text>
                 <View style={{ flex: PCOLS[6][1], paddingHorizontal: 4, alignItems: 'flex-start' }}>
-                  <StatusBadge text={r.status === 'OPEN' ? 'OPEN' : 'CANCELLED'} tone={r.status === 'OPEN' ? 'green' : 'grey'} />
+<StatusBadge
+  text={r.status}
+  tone={
+    r.status === 'APPROVED' || r.status === 'OPEN'
+      ? 'green'
+      : r.status === 'PENDING'
+        ? 'warning'
+        : r.status === 'REJECTED'
+          ? 'red'
+          : 'grey'
+  }
+/>
                 </View>
                 <View style={{ flex: PCOLS[7][1], paddingHorizontal: 4, flexDirection: 'row', flexWrap: 'wrap' }}>
                   <ActBtn icon="eye-outline" label="View" onPress={() => setOpenId(r.id)} />
@@ -313,8 +492,15 @@ function POList({ search, tick, canEdit, onChanged }) {
           </View>
         </ScrollView>
       </View>
-      <PODetail id={openId} canEdit={canEdit} onDismiss={() => setOpenId(null)} onChanged={() => { load(); onChanged(); }} />
-    </ScrollView>
+<PODetail
+  id={openId}
+  canEdit={canEdit}
+  onDismiss={() => setOpenId(null)}
+  onChanged={() => {
+    load();
+    onChanged();
+  }}
+/>    </ScrollView>
   );
 }
 
@@ -370,4 +556,44 @@ const s = StyleSheet.create({
   kvV: { flex: 1, fontSize: 13.5, fontWeight: '600', color: COLORS.text },
   chip: { backgroundColor: '#F3F4F6', borderRadius: 999, paddingVertical: 3, paddingHorizontal: 10, marginLeft: 8 },
   chipText: { fontSize: 11.5, fontWeight: '800', color: '#374151' },
+
+poTableHead: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  backgroundColor: '#F1F5F9',
+  borderRadius: 10,
+  paddingVertical: 12,
+  paddingHorizontal: 10,
+},
+
+poTh: {
+  fontSize: 11,
+  fontWeight: '800',
+  color: '#475569',
+  letterSpacing: 0.5,
+  textTransform: 'uppercase',
+  paddingHorizontal: 4,
+},
+
+poTableRow: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  paddingVertical: 13,
+  paddingHorizontal: 10,
+  borderBottomWidth: 1,
+  borderBottomColor: '#EEF2F7',
+},
+
+poTd: {
+  fontSize: 13,
+  fontWeight: '500',
+  color: '#334155',
+  paddingHorizontal: 4,
+},
+selectWrapper: {
+  width: 380,
+  maxWidth: '100%',
+  alignSelf: 'flex-start',
+},
+
 });
