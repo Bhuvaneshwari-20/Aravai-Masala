@@ -345,22 +345,24 @@ export default function AccountListScreen() {
               {counts.active} active users · {counts.own} with own access · Decide who sees what and who approves.
             </Text>
           </View>
-          <View style={[s.headerRight, narrow && { width: '100%' }]}>
-            <View style={[s.search, narrow && { flex: 1, width: undefined }]}>
-              <MCI name="magnify" size={18} color={COLORS.grey} />
-              <TextInput
-                value={search}
-                onChangeText={setSearch}
-                placeholder="Search name / username / role"
-                placeholderTextColor={COLORS.grey}
-                style={s.searchInput}
-              />
+            {tab === 'users' && (
+            <View style={[s.headerRight, narrow && { width: '100%' }]}>
+              <View style={[s.search, narrow && { flex: 1, width: undefined }]}>
+                <MCI name="magnify" size={18} color={COLORS.grey} />
+                <TextInput
+                  value={search}
+                  onChangeText={setSearch}
+                  placeholder="Search name / username / role"
+                  placeholderTextColor={COLORS.grey}
+                  style={s.searchInput}
+                />
+              </View>
+              <Pressable onPress={() => setForm({ open: true, account: null })} accessibilityRole="button" style={({ hovered }) => [s.addBtn, hovered && { opacity: 0.9 }]}>
+                <MCI name="plus" size={18} color="#fff" />
+                <Text style={s.addTxt}>Add User</Text>
+              </Pressable>
             </View>
-            <Pressable onPress={() => setForm({ open: true, account: null })} accessibilityRole="button" style={({ hovered }) => [s.addBtn, hovered && { opacity: 0.9 }]}>
-              <MCI name="plus" size={18} color="#fff" />
-              <Text style={s.addTxt}>Add User</Text>
-            </Pressable>
-          </View>
+          )}
         </View>
 
         {/* tabs */}
