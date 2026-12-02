@@ -227,7 +227,8 @@ async function list(q) {
   const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const [[{ total }]] = await pool.query(`SELECT COUNT(*) AS total FROM batch_master b JOIN product_master p ON p.id = b.product_id ${w}`, args);
   const [rows] = await pool.query(`${BATCH_SELECT} ${w} ORDER BY b.id DESC LIMIT ? OFFSET ?`, [...args, limit, offset]);
-  return { items: rows.map(shape), page, limit, total, total_pages: Math.max(Math.ceil(total / limit), 1) };
+  const src = await reqs.sourcesForBatches(pool, rows.map((b) => b.id));   // entry_type SALES_INVOICE | DIRECT + the requirement / plan reference
+  return { items: rows.map((b) => ({ ...shape(b), ...src.get(b.id) })), page, limit, total, total_pages: Math.max(Math.ceil(total / limit), 1) };
 }
 
 // Active staff for the "Done by" / "Checked by" pickers.

@@ -47,6 +47,39 @@ function Note({ text }) {
   );
 }
 
+function Stat({ label, value, sub, color }) {
+  return (
+    <View style={t.stat}>
+      <Text style={t.statL} numberOfLines={1}>{label}</Text>
+      <Text style={[t.statV, color && { color }]} numberOfLines={1}>{value}</Text>
+      {!!sub && <Text style={t.statS} numberOfLines={1}>{sub}</Text>}
+    </View>
+  );
+}
+
+// the sales requirement this batch is made for (replaces the long note)
+function ReqSummary({ r, packs }) {
+  const left = toProduce(r);
+  const mine = Math.min(Math.floor(Number(packs) || 0), left);
+  return (
+    <View style={t.req}>
+      <View style={t.reqHead}>
+        <MCI name="receipt" size={18} color="#1D4ED8" />
+        <Text style={t.reqTitle} numberOfLines={1}>{`${r.product_name} · ${r.packing_size_label}`}</Text>
+        {!!r.invoice_no && <View style={t.reqChip}><Text style={t.reqChipText}>{`Invoice ${r.invoice_no}`}</Text></View>}
+        {!!r.customer_name && <View style={t.reqChip}><Text style={t.reqChipText} numberOfLines={1}>{r.customer_name}</Text></View>}
+      </View>
+      <View style={t.stats}>
+        <Stat label="SALES QTY" value={fmt(r.required_packs)} sub="packs" />
+        <Stat label="FG STOCK" value={fmt(r.available_stock)} sub="packs" />
+        <Stat label="STILL TO PRODUCE" value={fmt(left)} sub={`≈ ${fmt(packsKg(r, left))} kg`} color={COLORS.warn} />
+        <Stat label="THIS BATCH" value={fmt(mine)} sub={`≈ ${fmt(packsKg(r, mine))} kg`} color={COLORS.primary} />
+      </View>
+      <Text style={t.reqHint}>Produce less now to split this requirement into several batches.</Text>
+    </View>
+  );
+}
+
 function Cell({ value, onChange, placeholder, digits, error, width, readOnly }) {
   const clean = (t) => {
     if (digits) return t.replace(/[^0-9]/g, '');
@@ -91,6 +124,9 @@ function PhotoBtn({ photo, onPress }) {
 
 function SheetRow({ item, row, errors, wide, onChange, onLine, onAddLine, onRemoveLine, onRemoveMaterial, canRemove, photo, panel, onTogglePhoto, onPhoto }) {
   const extra = row.extra || [];
+  const stock = stockKg(item);
+  const used = Number(row.qty) || 0;
+  const left = r3(stock - used);   // raw material stock after this batch
   const filter = Number(item.needs_filtering) === 1; // set in Recipe Management, read only here
   const inputs = (
     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -123,8 +159,10 @@ function SheetRow({ item, row, errors, wide, onChange, onLine, onAddLine, onRemo
           <View style={t.code}><Text style={t.codeText}>{item.material_code}</Text></View>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={t.name} numberOfLines={1}>{item.material_name}</Text>
-            <Text style={t.meta} numberOfLines={1}>
-              <Text>{`Stock ${fmt(stockKg(item))} kg · `}</Text>
+            <Text style={t.meta} numberOfLines={2}>
+              <Text>{`Stock ${fmt(stock)} kg`}</Text>
+              {used > 0 && <Text style={[t.after, left < 0 && { color: COLORS.danger }]}>{` → ${fmt(left)} kg after this batch`}</Text>}
+              <Text>{' · '}</Text>
               <Text style={t.fTag}>{`${process} (from recipe)`}</Text>
             </Text>
           </View>
@@ -187,6 +225,24 @@ const t = StyleSheet.create({
   totalBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderTopWidth: 1, borderTopColor: COLORS.border, paddingVertical: 12, paddingHorizontal: 8, marginTop: 4, marginBottom: 8 },
   totalLabel: { fontWeight: '700', fontSize: 13, color: COLORS.grey },
   totalValue: { fontWeight: '800', fontSize: 17, color: COLORS.text },
+  totalSub: { fontSize: 11.5, fontWeight: '600', color: COLORS.grey, marginTop: 2 },
+  after: { fontSize: 11, fontWeight: '800', color: COLORS.ok },
+  impact: { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.okBg, borderRadius: 10, padding: 10, marginBottom: 10 },
+  impactText: { flex: 1, marginLeft: 8, fontSize: 12.5, fontWeight: '700', color: COLORS.ok },
+  secHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8, marginBottom: 2, paddingHorizontal: 8 },
+  secTitle: { fontSize: 13.5, fontWeight: '900', color: COLORS.text },
+  secSub: { fontSize: 12, fontWeight: '700', color: COLORS.grey },
+  req: { backgroundColor: '#F4F8FF', borderWidth: 1, borderColor: '#D6E4FF', borderRadius: 14, padding: 12, marginBottom: 12 },
+  reqHead: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' },
+  reqTitle: { flexShrink: 1, marginLeft: 8, marginRight: 8, fontSize: 15, fontWeight: '900', color: COLORS.text },
+  reqChip: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#D6E4FF', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3, marginRight: 6, maxWidth: 200 },
+  reqChipText: { fontSize: 11.5, fontWeight: '700', color: '#1D4ED8' },
+  stats: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 10 },
+  stat: { flexGrow: 1, flexBasis: 120, backgroundColor: '#fff', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10, marginRight: 8, marginBottom: 4 },
+  statL: { fontSize: 9.5, fontWeight: '800', letterSpacing: 0.5, color: COLORS.grey },
+  statV: { fontSize: 20, fontWeight: '900', color: COLORS.text, marginTop: 2 },
+  statS: { fontSize: 11, fontWeight: '600', color: COLORS.grey, marginTop: 1 },
+  reqHint: { fontSize: 12, fontWeight: '600', color: COLORS.grey, marginTop: 6 },
 });
 
 // latest active recipe version of a product (null when there is none)
@@ -320,6 +376,8 @@ export default function StartBatchModal({ visible, onDismiss, onSaved, requireme
   // A sales requirement that came from Batching carries its raw material verification (requirement.check): no batch until every ingredient is available.
   const notVerified = !!requirement && !!requirement.check && !materialsVerified(requirement);
   const canSave = !!recipe && active.length > 0 && photoPending.length === 0 && !notVerified;
+  const usedCount = active.filter((i) => Number((rows[i.material_id] || {}).qty) > 0).length;
+  const target = requirement ? packsKg(requirement, Math.min(Math.floor(Number(packs) || 0), toProduce(requirement))) : 0;   // finished powder planned for this batch
 
   const save = async () => {
     if (savingRef.current) return; // already saving: ignore the second tap
@@ -395,7 +453,7 @@ export default function StartBatchModal({ visible, onDismiss, onSaved, requireme
         {notVerified && <Note text="Batch creation is locked: raw material is not fully available / verified for this requirement. Use Recheck Stock in Batching after the GRN." />}
         {!!requirement && (
           <View style={{ marginBottom: 6 }}>
-            <Note text={`Sales requirement: ${requirement.product_name} ${requirement.packing_size_label}. Sales ${fmt(requirement.required_packs)} · stock ${fmt(requirement.available_stock)} · production required ${fmt(toProduce(requirement))} packs (≈ ${fmt(packsKg(requirement, toProduce(requirement)))} kg of finished powder). Produce less now to split it into several batches.`} />
+            <ReqSummary r={requirement} packs={packs} />
             <FormField label="Packs to produce in this batch *" digits value={packs} onChangeText={setPacks} error={errors.packs}
               hint={Number(packs) > 0 ? `≈ ${fmt(packsKg(requirement, Math.floor(Number(packs))))} kg` : undefined} />
           </View>
@@ -407,6 +465,10 @@ export default function StartBatchModal({ visible, onDismiss, onSaved, requireme
           </View>)}
         {!!recipe && (
           <View>
+            <View style={t.secHead}>
+              <Text style={t.secTitle}>{`Materials to weigh · ${active.length}`}</Text>
+              <Text style={t.secSub}>{`${usedCount} of ${active.length} filled`}</Text>
+            </View>
             <SheetHeader wide={isWide} />
             {active.map((i) => {
               const k = `m${i.material_id}`;
@@ -434,9 +496,18 @@ export default function StartBatchModal({ visible, onDismiss, onSaved, requireme
             )}
 
             <View style={t.totalBar}>
-              <Text style={t.totalLabel}>Total weighed</Text>
+              <View>
+                <Text style={t.totalLabel}>Total weighed</Text>
+                {target > 0 && <Text style={t.totalSub}>{`Finished powder planned ≈ ${fmt(target)} kg`}</Text>}
+              </View>
               <Text style={t.totalValue}>{fmt(total)} kg</Text>
             </View>
+            {total > 0 && (
+              <View style={t.impact}>
+                <MCI name="warehouse" size={18} color={COLORS.ok} />
+                <Text style={t.impactText}>{`When you save, ${fmt(total)} kg is issued from raw material stock (${usedCount} material${usedCount === 1 ? '' : 's'}). The stock shown beside each material reduces.`}</Text>
+              </View>
+            )}
 
             {photoPending.length > 0 && <Note text={`Save Batch unlocks when the weight read from the weighing machine photo is a MATCH with the weighed qty. Pending: ${photoPending.map((i) => i.material_name).join(', ')}`} />}
 

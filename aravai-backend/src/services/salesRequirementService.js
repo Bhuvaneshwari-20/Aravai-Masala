@@ -475,6 +475,8 @@ async function list(q = {}) {
   const prog = await progress(pool, rows.map((r) => r.id));
   let items = rows.map((r) => shape(r, prog.get(r.id)));
   if (String(q.include || '').toLowerCase() !== 'all') items = items.filter((x) => x.state !== 'COMPLETED');
+  // Batching screen: ?pending=1 -> only requirements that still have packs to put into a batch (converted cards disappear, history stays under ?include=all)
+  if (['1', 'true'].includes(String(q.pending || '').toLowerCase())) items = items.filter((x) => x.to_produce > 0);
   await withChecks(pool, items);
   const sku = new Map();
   items.forEach((x) => {
@@ -535,5 +537,23 @@ async function linkBatch(conn, req, { batchId, plannedPacks, userId }) {
   return { requirement_id: req.id, batch_id: batchId, planned_packs: plannedPacks, still_to_produce: left - plannedPacks };
 }
 
+// source of many batches at once (batch list): SALES_INVOICE (linked to a requirement) or DIRECT (with or without a plan)
+async function sourcesForBatches(db, ids) {
+  const map = new Map(ids.map((id) => [id, { entry_type: 'DIRECT', sales_requirement_id: null, invoice_id: null, invoice_no: null, sku_code: null, sales_planned_packs: null, direct_request_id: null }]));
+  if (!ids.length) return map;
+  const [sales] = await db.query(
+    `SELECT l.batch_id, l.requirement_id, l.planned_packs, r.invoice_id, i.invoice_no, pr.sku_code
+       FROM sales_requirement_batches l
+       JOIN sales_production_requirements r ON r.id = l.requirement_id
+       JOIN sales_invoices i ON i.id = r.invoice_id
+       JOIN product_packing_rates pr ON pr.id = r.packing_rate_id
+      WHERE l.batch_id IN (?)`, [ids]);
+  sales.forEach((x) => Object.assign(map.get(x.batch_id), { entry_type: 'SALES_INVOICE', sales_requirement_id: x.requirement_id, invoice_id: x.invoice_id,
+    invoice_no: x.invoice_no, sku_code: x.sku_code, sales_planned_packs: Number(x.planned_packs) }));
+  const [direct] = await db.query('SELECT id, batch_id FROM direct_production_requests WHERE batch_id IN (?)', [ids]);
+  direct.forEach((x) => { map.get(x.batch_id).direct_request_id = x.id; });
+  return map;
+}
+
 module.exports = { directCreate, directList, directMaterialCheck, directIndent, lockDirect, linkDirectBatch, directForBatch, assertDirectReady,
-  productionRequired, clean, recordForInvoice, cancelForInvoice, progress, list, forInvoice, forBatch, lockRequirement, linkBatch, assertMaterialsReady, readiness, invoiceMaterialCheck, createIndent, afterInvoice };
+  productionRequired, clean, recordForInvoice, cancelForInvoice, progress, list, forInvoice, forBatch, lockRequirement, linkBatch, assertMaterialsReady, readiness, invoiceMaterialCheck, createIndent, afterInvoice, sourcesForBatches };

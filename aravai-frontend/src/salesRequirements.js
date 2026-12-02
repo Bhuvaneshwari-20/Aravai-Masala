@@ -1,4 +1,5 @@
 import api from './api';
+import { storage } from './storage';
 
 // Sales packing requirements (one row per sales order line = product + packing size).
 // The server owns every number; this file only reads them and derives the remaining quantities for display.
@@ -55,4 +56,61 @@ export const linksByBatch = (reqs) => {
     });
   }));
   return map;
+};
+
+// ---------------------------------------------------------------------------------------------
+// Direct Batching releases (product + planned kg, no sales invoice).
+// There is no server table for these yet, so a released direct batch is kept in this device's storage until its batch is
+// created (or it is cancelled). Production Preparation writes it, Batch Management shows it as a card.
+// NOTE: because it is stored on the device / browser, Production Preparation and Batch Management must be used on the same one.
+// ---------------------------------------------------------------------------------------------
+const DIRECT_KEY = 'direct_batch_releases';
+
+export const loadDirectReleases = async () => {
+  try {
+    const raw = await storage.get(DIRECT_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list : [];
+  } catch (e) { return []; }
+};
+
+const saveDirectReleases = (list) => storage.set(DIRECT_KEY, JSON.stringify(list));
+
+// rel = { product_id, product_name, planned_kg, check_id, entered }
+export const addDirectRelease = async (rel) => {
+  const list = await loadDirectReleases();
+  const d = new Date();
+  const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  const item = { ...rel, id: `DB-${ymd}-${String(Date.now()).slice(-4)}`, released_at: d.toISOString() };
+  await saveDirectReleases([item, ...list]);
+  return item;
+};
+
+export const removeDirectRelease = async (id) => {
+  const list = await loadDirectReleases();
+  await saveDirectReleases(list.filter((x) => x.id !== id));
+};
+
+// ---------------------------------------------------------------------------------------------
+// Sales requirements released from Production Preparation to Batch Management (ids only).
+// Kept on this device, like the direct releases above. A release only counts while the requirement is still verified (reqReady).
+// ---------------------------------------------------------------------------------------------
+const RELEASED_KEY = 'released_requirements';
+
+export const loadReleasedReqs = async () => {
+  try {
+    const raw = await storage.get(RELEASED_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list : [];
+  } catch (e) { return []; }
+};
+
+export const markReqReleased = async (id) => {
+  const list = await loadReleasedReqs();
+  if (!list.includes(id)) await storage.set(RELEASED_KEY, JSON.stringify([...list, id]));
+};
+
+export const unmarkReqReleased = async (id) => {
+  const list = await loadReleasedReqs();
+  await storage.set(RELEASED_KEY, JSON.stringify(list.filter((x) => x !== id)));
 };

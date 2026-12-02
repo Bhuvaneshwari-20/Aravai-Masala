@@ -53,6 +53,7 @@ import IndentScreen from './src/screens/purchase/IndentScreen';
 import { linking } from './src/linking';
 import QuotationScreen from './src/screens/quotation/QuotationScreen';
 import GRNScreen from './src/screens/grn/GRNScreen';
+import PreparationListScreen from './src/screens/production/ProductionPrepScreen';
 
 const Stack = createNativeStackNavigator();
 const navRef = createNavigationContainerRef();
@@ -102,7 +103,7 @@ function Root() {
         <Stack.Screen name="BatchList" component={BatchListScreen} options={{ title: 'Batches' }} />
         <Stack.Screen name="BatchDetail" component={BatchDetailScreen} options={{ title: 'Batch' }} />
         <Stack.Screen name="FilteringList" component={FilteringListScreen} options={{ title: 'Filtering' }} />
-        
+       <Stack.Screen name="PreparationList" component={PreparationListScreen} options={{ title: 'Production Preparation' }} />
 <Stack.Screen name="RoastingList" component={RoastingListScreen} options={{ title: 'Roasting' }} />
         <Stack.Screen name="MachineList" component={MachineListScreen} options={{ title: 'Machines' }} />
         <Stack.Screen name="AccountList" component={AccountListScreen} options={{ title: 'Users' }} />

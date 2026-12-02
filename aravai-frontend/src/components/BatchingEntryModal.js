@@ -13,9 +13,11 @@ import WeightImageVerify from './WeightImageVerify';
 import { batchMachineId, batchMachineLabel, isBatchMachineLocked, lookupScannedMachine, checkMachineForBatch } from '../batchMachineLock';
 import { ErrorBox, InfoBox, ModalFooter } from './FormBits';
 import { COLORS, fmt } from '../theme';
-import { MACHINE_QR_ENABLED } from '../config';
+import { MACHINE_QR_ENABLED, REQUIRE_WEIGHT_PHOTO } from '../config';
 
 // Step C7: weigh one material (bags, weight, weighed qty, done by, checked by). Raw stock goes down when this is saved.
+// QR scanning (MACHINE_QR_ENABLED) and the weighing machine photo (REQUIRE_WEIGHT_PHOTO) are both OFF in config.js for now:
+// the weight is typed by hand and Save is never blocked by them. If REQUIRE_WEIGHT_PHOTO is turned on, the old rule applies again.
 export default function BatchingEntryModal({ visible, batch, ingredient, onDismiss, onSaved }) {
   const { user } = useAuth();
   const staff = useOptions('/batches/staff', {}, (u) => ({ value: u.id, label: `${u.full_name} (${u.role_name})` }), visible);
@@ -44,10 +46,10 @@ export default function BatchingEntryModal({ visible, batch, ingredient, onDismi
   const needsScan = qrOn && !verified;
   // machine the photo must show (only when QR checks are on): the one scanned for this weighing (= the batch machine)
   const expectedMachine = qrOn && verified ? { id: verified.id, code: verified.machine_code, name: verified.machine_name, qrValue: verified.qr_value } : null;
-  // Weight verification is always required: Save unlocks only when the photo weight MATCHES the manually entered weight,
-  // and the verified photo belongs to THIS batch and material.
+  // The photo belongs to THIS batch and material
   const sameEntry = !!wimg.imageId && String(wimg.batchId) === String(batch.id) && String(wimg.materialId) === String(ingredient.material_id);
-  const photoPending = !(wimg.passed && sameEntry);
+  // Photo verification only blocks Save when REQUIRE_WEIGHT_PHOTO is on. Otherwise manual weighing is enough.
+  const photoPending = REQUIRE_WEIGHT_PHOTO && !(wimg.passed && sameEntry);
 
   const onScanned = async (raw) => {
     if (scanLock.current) return;
@@ -73,18 +75,20 @@ export default function BatchingEntryModal({ visible, batch, ingredient, onDismi
     if (!f.checked_by) e.checked_by = 'Select who checked';
     else if (f.checked_by === f.done_by) e.checked_by = 'Must be a different person';
     if (needsScan) e.machine = 'Scan the batch machine QR code first';
-    // Weight photo: always required, and the weight on it must MATCH the entered weight
+    // Weight photo: only required when REQUIRE_WEIGHT_PHOTO is on, and then the weight on it must MATCH the entered weight
     if (photoPending) e.photo = !wimg.imageId ? 'Take a photo of the weighing machine display and verify the weight first.'
       : !sameEntry ? 'This photo belongs to a different batch or material. Take the photo again.'
       : wimg.status === 'MISMATCH' ? 'Weight MISMATCH: the weight on the photo is different from the entered weight. Correct it or weigh again and retake the photo.'
       : wimg.status === 'UNREADABLE' ? 'Weight UNREADABLE: retake a clearer photo of the display.'
       : 'The weight is not verified yet. Verify it against the photo before saving.';
-    else if (Math.abs(Number(f.weighed_qty) - Number(wimg.enteredWeight)) > 0.0005) e.photo = 'The entered weight changed after the photo was verified. Verify the weight again.';
+    else if (REQUIRE_WEIGHT_PHOTO && Math.abs(Number(f.weighed_qty) - Number(wimg.enteredWeight)) > 0.0005) e.photo = 'The entered weight changed after the photo was verified. Verify the weight again.';
     setErrors(e);
     if (Object.keys(e).length) { if (e.machine) setScanErr(e.machine); return; }
     setSaving(true); setErr('');
     try {
-      const r = await api.post(`/batches/${batch.id}/batching`, { material_id: ingredient.material_id, ...f, ...(qrOn && verified ? { weighing_machine_id: verified.id, qr_value: verified.qr_value } : {}), weight_image_id: wimg.imageId });
+      // a photo is sent only when it was verified for this batch and material; manual weighing is saved without one
+      const photoOk = wimg.passed && sameEntry;
+      const r = await api.post(`/batches/${batch.id}/batching`, { material_id: ingredient.material_id, ...f, ...(qrOn && verified ? { weighing_machine_id: verified.id, qr_value: verified.qr_value } : {}), ...(photoOk ? { weight_image_id: wimg.imageId } : {}) });
       setSaving(false);
       onSaved && onSaved(r.data.data);
     } catch (x) { setErr(errMsg(x)); setSaving(false); }
@@ -114,9 +118,11 @@ export default function BatchingEntryModal({ visible, batch, ingredient, onDismi
         </FormRow>
         <Text style={{ color: COLORS.grey, fontWeight: '600', marginBottom: 8 }}>Bags total: {fmt(bagsTotal)} kg</Text>
         <FormField label="Weighed quantity (kg) *" numeric value={f.weighed_qty || ''} onChangeText={set('weighed_qty')} error={errors.weighed_qty}
-          hint="Type the weight shown on the weighing machine. It is checked against the photo below and is never replaced by it." />
+          hint={REQUIRE_WEIGHT_PHOTO
+            ? 'Type the weight shown on the weighing machine. It is checked against the photo below and is never replaced by it.'
+            : 'Type the weight shown on the weighing machine. A photo is optional.'} />
         {off && <InfoBox text={`Weighed quantity differs from the required ${fmt(required)} kg by more than 5%. Please recheck.`} />}
-        <WeightImageVerify key={`${batch.id}:${ingredient.material_id}`} batchId={batch.id} materialId={ingredient.material_id} enteredWeight={f.weighed_qty} required
+        <WeightImageVerify key={`${batch.id}:${ingredient.material_id}`} batchId={batch.id} materialId={ingredient.material_id} enteredWeight={f.weighed_qty} required={REQUIRE_WEIGHT_PHOTO}
           error={errors.photo} onChange={setWimg} expectedMachine={expectedMachine} />
         {photoPending && !errors.photo && <InfoBox text="Save Weighing unlocks only when the weight read from the machine photo is a MATCH with the weighed quantity you entered." />}
         <SelectField label="Done by *" value={f.done_by} options={staff} onChange={set('done_by')} error={errors.done_by} />
