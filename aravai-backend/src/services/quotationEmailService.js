@@ -2,11 +2,12 @@ const { pool } = require('../config/db');
 const AppError = require('../utils/AppError');
 const { sendMail } = require('../utils/mailer');
 
-
 let notifications = null;
 try { notifications = require('./notificationService'); } catch (e) { notifications = null; }
+
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const money = (n) => (Math.round((Number(n) || 0) * 100) / 100).toFixed(2);
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 async function load(id, vendorId) {
   const [[q]] = await pool.query(
@@ -28,15 +29,46 @@ async function load(id, vendorId) {
   return { q, qv, items };
 }
 
+function build({ q, qv, items }) {
+  const company = process.env.COMPANY_NAME || 'Aravai Masala';
+  const freight = Number(qv.freight) || 0;
+  const net = items.reduce((t, i) => t + Number(i.net_amount), 0) + freight;
+  const terms = String(q.terms || '').split('\n').map((x) => x.trim()).filter(Boolean);
+  const rows = items.map((i) => `<tr><td>${esc(i.material_name)}</td><td align="right">${Number(i.qty)} ${esc(i.unit)}</td>
+    <td align="right">${money(i.unit_price)}</td><td align="right">${Number(i.disc_pct)}</td><td align="right">${Number(i.gst_pct)}</td>
+    <td align="right">${money(i.net_amount)}</td></tr>`).join('');
+  const html = `
+  <div style="font-family:Arial,sans-serif;font-size:14px;color:#222">
+    <p>Dear ${esc(qv.vendor_name)},</p>
+    <p>We are pleased to inform you that your quotation against indent <b>${esc(q.indent_no)}</b> has been <b>approved</b> on ${esc(q.approved_on)}.</p>
+    <p>Quotation No: <b>${esc(q.quotation_no)}</b><br>Indent No: <b>${esc(q.indent_no)}</b></p>
+    <table cellpadding="8" cellspacing="0" border="1" style="border-collapse:collapse;border-color:#ddd;width:100%;max-width:640px">
+      <tr style="background:#7F1212;color:#fff"><th align="left">Item</th><th align="right">Qty</th><th align="right">Unit price</th>
+        <th align="right">Disc %</th><th align="right">GST %</th><th align="right">Net amount</th></tr>
+      ${rows}
+      <tr><td colspan="5" align="right">Delivery charge</td><td align="right">${money(freight)}</td></tr>
+      <tr><td colspan="5" align="right"><b>Net total</b></td><td align="right"><b>${money(net)}</b></td></tr>
+    </table>
+    <p>Delivery: within <b>${Number(qv.delivery_days)}</b> day(s) of the purchase order<br>
+       GRN type: <b>${qv.grn_type === 'WITH_GRN' ? 'With GRN' : 'Without GRN'}</b></p>
+    ${terms.length ? `<p><b>Terms &amp; conditions</b></p><ul>${terms.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
+    <p>A formal purchase order will be sent to you shortly. Please do not dispatch material until you receive the purchase order.</p>
+    <p>Regards,<br>Purchase Department<br>${esc(company)}<br>${esc(process.env.COMPANY_PHONE || '')}<br>${esc(process.env.COMPANY_ADDRESS || '')}</p>
+  </div>`;
+  return { subject: `Quotation ${q.quotation_no} approved - ${qv.vendor_name} - ${company}`, html };
+}
+
 async function sendOne(id, vendorId) {
   let status; let sent = false; let name = '';
   try {
     const d = await load(id, vendorId);
     name = d.qv.vendor_name;
-    if (!d.qv.email) throw new Error(`${d.qv.vendor_name} has no email address in Vendor Master`);
+    const to = String(d.qv.email || '').trim();
+    if (!to) throw new Error(`${d.qv.vendor_name} has no email address in Vendor Master`);
+    if (!EMAIL_RE.test(to)) throw new Error(`${d.qv.vendor_name} has an invalid email address (${to})`);
     const { subject, html } = build(d);
-    await sendMail({ to: d.qv.email, subject, html });
-    sent = true; status = `Sent to ${d.qv.email}`;
+    await sendMail({ to, subject, html });
+    sent = true; status = `Sent to ${to}`;
   } catch (e) {
     status = `Not sent: ${e.message}`.slice(0, 250);
     console.error('Quotation vendor email:', e.message);
@@ -46,7 +78,7 @@ async function sendOne(id, vendorId) {
   return { vendor_id: vendorId, vendor_name: name, sent, message: status };
 }
 
-// one email per awarded vendor; never throws
+// one email per awarded vendor
 async function sendWinnerEmails(idRaw, onlyFailed = false) {
   const id = Number(idRaw);
   const [vs] = await pool.query(
@@ -72,33 +104,5 @@ async function sendWinnerEmails(idRaw, onlyFailed = false) {
   }
   return out;
 }
-module.exports = { sendWinnerEmails };
-function build({ q, qv, items }) {
-  const company = process.env.COMPANY_NAME || 'Aravai Masala';
-  const freight = Number(qv.freight) || 0;
-  const net = items.reduce((t, i) => t + Number(i.net_amount), 0) + freight;
-  const terms = String(q.terms || '').split('\n').map((x) => x.trim()).filter(Boolean);
-  const rows = items.map((i) => `<tr><td>${esc(i.material_name)}</td><td align="right">${Number(i.qty)} ${esc(i.unit)}</td>
-    <td align="right">${money(i.unit_price)}</td><td align="right">${Number(i.disc_pct)}</td><td align="right">${Number(i.gst_pct)}</td>
-    <td align="right">${money(i.net_amount)}</td></tr>`).join('');
-  const html = `
-  <div style="font-family:Arial,sans-serif;font-size:14px;color:#222">
-    <p>Dear ${esc(qv.vendor_name)},</p>
-    <p>We are pleased to inform you that your quotation against indent <b>${esc(q.indent_no)}</b> has been <b>approved</b> on ${esc(q.approved_on)}.</p>
-    <p>Quotation No: <b>${esc(q.quotation_no)}</b><br>Indent No: <b>${esc(q.indent_no)}</b></p>
-    <table cellpadding="8" cellspacing="0" border="1" style="border-collapse:collapse;border-color:#ddd;width:100%;max-width:640px">
-      <tr style="background:#7F1212;color:#fff"><th align="left">Item</th><th align="right">Qty</th><th align="right">Unit price</th>
-        <th align="right">Disc %</th><th align="right">GST %</th><th align="right">Net amount</th></tr>
-      ${rows}
-      <tr><td colspan="5" align="right">Freight</td><td align="right">${money(freight)}</td></tr>
-      <tr><td colspan="5" align="right"><b>Net total</b></td><td align="right"><b>${money(net)}</b></td></tr>
-    </table>
-    <p>Delivery: within <b>${Number(qv.delivery_days)}</b> day(s) of the purchase order<br>
-       GRN type: <b>${qv.grn_type === 'WITH_GRN' ? 'With GRN' : 'Without GRN'}</b></p>
-    ${terms.length ? `<p><b>Terms &amp; conditions</b></p><ul>${terms.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
-    <p>A formal purchase order will be sent to you shortly. Please do not dispatch material until you receive the purchase order.</p>
-    <p>Regards,<br>Purchase Department<br>${esc(company)}<br>${esc(process.env.COMPANY_PHONE || '')}<br>${esc(process.env.COMPANY_ADDRESS || '')}</p>
-  </div>`;
-  return { subject: `Quotation ${q.quotation_no} approved - ${company}`, html };
-}
 
+module.exports = { sendWinnerEmails };

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, ScrollView, Pressable, StyleSheet, TextInput, RefreshControl } from 'react-native';
+import { View, ScrollView, Pressable, StyleSheet, TextInput, RefreshControl, Platform } from 'react-native';
 import { Text, Button } from 'react-native-paper';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons as MCI } from '@expo/vector-icons';
@@ -18,45 +18,30 @@ import ConfirmDialog from '../../components/ConfirmDialog';
 import { COLORS, fmt } from '../../theme';
 import { StatusTabs, StatusBadge, ActBtn, HEAD_LIGHT, lt } from './listUi';
 
+// Clear, readable font for this screen. Inter is what the theme asks for but it was never loaded on the web,
+// so the browser fell back to a thin system font. Load it once and use it on every text + input here.
+const QF = Platform.OS === 'web' ? "Inter, 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif" : undefined;
+if (Platform.OS === 'web' && typeof document !== 'undefined' && !document.getElementById('inter-font')) {
+  const l = document.createElement('link');
+  l.id = 'inter-font'; l.rel = 'stylesheet';
+  l.href = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap';
+  document.head.appendChild(l);
+}
+
 const HEAD = ['#7F1212', '#B01E1E', '#D1451F'];
 const money = (n) => (Math.round((Number(n) || 0) * 100) / 100).toFixed(2);
-const EMPTY = { unit_price: '', make: '', disc_pct: '', gst_pct: '', warranty: '', remark: '' };
-const TERM_FLAGS = ['Inclusive of all tax net rate', 'Payment after delivery 15 days', 'Cash Payment after delivery', 'Transport charge extra Rs.1000/-'];
+const EMPTY = { unit_price: '', disc_pct: '', gst_pct: '' };
+const TERM_FLAGS = ['Inclusive of all tax net rate', 'Payment after delivery 15 days', 'Cash Payment after delivery'];
+
 const GRN = [{ value: 'WITH_GRN', label: 'With GRN' }, { value: 'WITHOUT_GRN', label: 'Without GRN' }];
-const WARRANTY = ['No warranty', '3 months', '6 months', '1 year', '2 years', '3 years', '5 years'];   // edit this list as you like
 const COLS = [
   { label: 'Material', flex: 2 }, { label: 'Need', flex: 0.9, right: true }, { label: 'Qty', flex: 1 }, { label: 'Unit price', flex: 1 },
-  { label: 'Disc %', flex: 0.7 }, { label: 'GST %', flex: 0.7 }, { label: 'Total', flex: 1, right: true },
-  { label: 'Net', flex: 1, right: true }, { label: 'Warranty', flex: 1.2 }, { label: 'Remark', flex: 1.3 },
+  { label: 'Disc %', flex: 0.7 }, { label: 'GST %', flex: 0.7 }, { label: 'Total', flex: 1, right: true }, { label: 'Net', flex: 1, right: true },
 ];
 const cell = (c) => ({ flex: c.flex, paddingHorizontal: 4 });
 const cw = (label) => cell(COLS.find((c) => c.label === label));   // a column by its name, so removing a column never shifts the others
 
 // small dropdown for a table cell (the big SelectField is too tall here)
-function CellSelect({ value, options, onChange, title }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <Pressable onPress={() => setOpen(true)} style={s.cellSel}>
-        <Text style={[s.cellSelText, !value && { color: COLORS.grey }]} numberOfLines={1}>{value || '—'}</Text>
-        <MCI name="menu-down" size={18} color={COLORS.grey} />
-      </Pressable>
-      <ModalShell visible={open} onDismiss={() => setOpen(false)} title={title} icon="format-list-bulleted" maxWidth={340} noPad>
-        <View style={{ paddingVertical: 6 }}>
-          {['', ...options].map((o) => {
-            const on = o === (value || '');
-            return (
-              <Pressable key={o || 'none'} onPress={() => { onChange(o); setOpen(false); }} style={[s.cellOpt, on && { backgroundColor: '#FDECEA' }]}>
-                <Text style={[s.cellOptText, on && { color: COLORS.primary, fontWeight: '800' }]}>{o || '— (none)'}</Text>
-                {on && <MCI name="check-circle" size={20} color={COLORS.primary} />}
-              </Pressable>
-            );
-          })}
-        </View>
-      </ModalShell>
-    </>
-  );
-}
 const ST = {
   SAVED: { label: 'Pending approval', fg: '#92600A', bg: '#FEF3C7' },
   APPROVED: { label: 'Approved', fg: '#15803D', bg: '#DCFCE7' },
@@ -98,50 +83,11 @@ const blocksFromQuotation = (ed) => ed.vendors.map((vd) => ({
   key: `e${vd.id}`, vendor_id: vd.vendor_id, delivery_days: String(vd.delivery_days), freight: vd.freight ? String(vd.freight) : '', grn_type: vd.grn_type || 'WITH_GRN',
   removed: {},
   rows: Object.fromEntries(vd.items.map((it) => [it.indent_item_id, {
-    qty: String(it.qty), unit_price: String(it.unit_price), make: it.make || '', disc_pct: it.disc_pct ? String(it.disc_pct) : '',
-    gst_pct: it.gst_pct ? String(it.gst_pct) : '', warranty: it.warranty || '', remark: it.remark || '',
+    qty: String(it.qty), unit_price: String(it.unit_price),
+    disc_pct: it.disc_pct ? String(it.disc_pct) : '', gst_pct: it.gst_pct ? String(it.gst_pct) : '',
   }])),
 }));
 
-// live comparison while the prices are being typed (same rules as the server)
-const liveCompare = (ctx, blocks) => {
-  const act = blocks.filter((b) => b.vendor_id).map((b) => {
-    const vd = ctx.vendors.find((x) => x.id === b.vendor_id);
-    const lines = ctx.items.filter((it) => vd && vd.material_ids.includes(it.material_id)).map((it) => {
-      if (b.removed && b.removed[it.id]) return null;
-      const r = b.rows[it.id] || EMPTY; const price = Number(r.unit_price) || 0; const qty = qtyOf(it, r);
-      return price > 0 && qty > 0 ? { id: it.id, price, qty, ...calc(qty, r) } : null;
-    }).filter(Boolean);
-    return { key: b.key, name: vd ? vd.vendor_name : '', lines, freight: Number(b.freight) || 0 };
-  });
-
-  // cheapest vendor for EACH material (net amount: price, discount and GST included)
-  const mats = ctx.items.map((it) => {
-    const offers = act.map((a) => { const l = a.lines.find((x) => x.id === it.id); return l ? { key: a.key, name: a.name, net: l.net, qty: l.qty } : null; }).filter(Boolean);
-    if (!offers.length) return null;
-    // vendors may quote different quantities, so compare the net rate per unit
-    const rate = (o) => Math.round((o.net / o.qty) * 10000) / 10000;
-    const min = Math.min(...offers.map(rate));
-    const max = Math.max(...offers.map(rate));
-    offers.forEach((o) => { o.best = rate(o) === min; });
-    const bestOffer = offers.filter((o) => o.best).reduce((a, b) => (b.net < a.net ? b : a));
-    return { id: it.id, name: it.material_name, qty: it.required_qty, unit: it.unit, offers, bestNet: bestOffer.net, saving: (max - min) * Number(it.required_qty) };
-  }).filter(Boolean);
-
-  const cards = act.map((a) => ({
-    ...a, net: a.lines.reduce((t, l) => t + l.net, 0) + a.freight, complete: a.lines.length === ctx.items.length,
-    bestCount: mats.filter((m) => m.offers.some((o) => o.key === a.key && o.best)).length,
-  }));
-  // complete quotes -> lowest net total; otherwise cheapest on the most materials
-  const full = cards.filter((c) => c.complete && c.lines.length);
-  let rec = null;
-  if (full.length) rec = full.reduce((a, b) => (b.net < a.net ? b : a));
-  else {
-    const part = cards.filter((c) => c.lines.length);
-    if (part.length) rec = part.reduce((a, b) => (b.bestCount > a.bestCount || (b.bestCount === a.bestCount && b.net < a.net) ? b : a));
-  }
-  return { cards: cards.map((c) => ({ ...c, rec: c === rec })), mats, bestSplit: mats.reduce((t, m) => t + m.bestNet, 0) };
-};
 
 /* ================================================================ new quotation  (or: edit a rejected one and send it again) */
 function NewQuotation({ onSaved, editing, onCancelEdit }) {
@@ -168,7 +114,6 @@ function NewQuotation({ onSaved, editing, onCancelEdit }) {
 
   const setBlock = (key, patch) => setBlocks((a) => a.map((b) => (b.key === key ? { ...b, ...patch } : b)));
   const setRow = (key, itemId, patch) => setBlocks((a) => a.map((b) => (b.key === key ? { ...b, rows: { ...b.rows, [itemId]: { ...(b.rows[itemId] || EMPTY), ...patch } } } : b)));
-  const cmp = useMemo(() => (ctx ? liveCompare(ctx, blocks) : null), [ctx, blocks]);
 
   const save = async () => {
     setErr('');
@@ -335,7 +280,7 @@ function NewQuotation({ onSaved, editing, onCancelEdit }) {
                 <View style={s.vMeta}>
                   <View style={{ flex: 1, minWidth: 160 }}><SelectField label="GRN" value={b.grn_type} options={GRN} onChange={(x) => setBlock(b.key, { grn_type: x })} /></View>
                   <View style={s.mf}><Text style={s.mfLabel}>Delivery (days) *</Text><In numeric value={b.delivery_days} onChange={(t) => setBlock(b.key, { delivery_days: t.replace(/\./g, '') })} placeholder="e.g. 7" /></View>
-                  <View style={s.mf}><Text style={s.mfLabel}>Freight</Text><In numeric value={b.freight} onChange={(t) => setBlock(b.key, { freight: t })} placeholder="0" /></View>
+                  <View style={s.mf}><Text style={s.mfLabel}>Delivery charge</Text><In numeric value={b.freight} onChange={(t) => setBlock(b.key, { freight: t })} placeholder="0" /></View>
                 </View>
                 {!vd ? <Text style={s.muted}>Choose the vendor.</Text> : (<>
 <ScrollView horizontal showsHorizontalScrollIndicator={false}>
@@ -359,8 +304,9 @@ function NewQuotation({ onSaved, editing, onCancelEdit }) {
         {
           color: '#475569',
           letterSpacing: 0.8,
-          fontSize: 11.5,
-          fontWeight: '800',
+          fontSize: 12,
+          fontWeight: '700',
+          fontFamily: QF,
           textAlign: c.right ? 'right' : 'left',
         },
       ]}
@@ -399,8 +345,6 @@ function NewQuotation({ onSaved, editing, onCancelEdit }) {
           <View style={cw('GST %')}>{supplies && <In numeric value={r.gst_pct} onChange={(t) => setRow(b.key, it.id, { gst_pct: t })} />}</View>
           <Text style={[s.td, cw('Total'), { textAlign: 'right' }]}>{supplies ? money(a.total) : '-'}</Text>
           <Text style={[s.td, cw('Net'), { textAlign: 'right', fontWeight: '800' }]}>{supplies ? money(a.net) : '-'}</Text>
-          <View style={cw('Warranty')}>{supplies && <CellSelect title="Select warranty" value={r.warranty} options={WARRANTY} onChange={(t) => setRow(b.key, it.id, { warranty: t })} />}</View>
-          <View style={cw('Remark')}>{supplies && <In value={r.remark} onChange={(t) => setRow(b.key, it.id, { remark: t })} />}</View>
         </View>
       );
     })}
@@ -433,44 +377,6 @@ function NewQuotation({ onSaved, editing, onCancelEdit }) {
           <TextInput value={other} onChangeText={setOther} multiline placeholder="Other terms - one per line (optional)" placeholderTextColor={COLORS.grey} style={[s.input, { height: 80, paddingTop: 10, textAlignVertical: 'top' }]} />
         </View>
 
-        {/* 4 - comparison */}
-        <View style={s.panel}>
-          <StepHead n="4" title="Comparison" sub="Cheapest vendor for each material (net amount). Recommended vendor = lowest total including freight" />
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
-            {cmp.cards.length === 0 && <Text style={s.muted}>Enter prices to compare.</Text>}
-            {cmp.cards.map((c) => (
-              <View key={c.key} style={[s.cmpCard, c.rec && { borderColor: '#16A34A', backgroundColor: '#F0FDF4' }]}>
-                <Text style={s.cmpName}>{c.name}</Text>
-                <Text style={s.cmpNet}>{money(c.net)}</Text>
-                <Text style={s.mfLabel}>Net incl. freight {money(c.freight)} · cheapest on {c.bestCount} material(s)</Text>
-                {c.rec && <Pill text="Recommended" fg="#15803D" bg="#DCFCE7" />}
-                {!c.complete && c.lines.length > 0 && <Pill text="Partial quote" fg="#92600A" bg="#FEF3C7" />}
-              </View>
-            ))}
-          </View>
-
-          {cmp.mats.length > 0 && (
-            <View style={[s.vBlock, { marginTop: 4 }]}>
-              <Text style={s.cmpName}>Cheapest vendor for each material</Text>
-              {cmp.mats.map((m) => (
-                <View key={m.id} style={{ paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#F0ECF2' }}>
-                  <Text style={[s.td, { fontWeight: '800', color: '#222' }]}>{m.name} · {fmt(m.qty)} {m.unit}</Text>
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 6 }}>
-                    {m.offers.map((o) => (
-                      <View key={o.key} style={[s.cmpCard, { minWidth: 150, padding: 8 }, o.best && { borderColor: '#16A34A', backgroundColor: '#F0FDF4' }]}>
-                        <Text style={s.mfLabel}>{o.name}</Text>
-                        <Text style={{ fontSize: 16, fontWeight: '800', color: o.best ? '#15803D' : COLORS.text }}>{money(o.net)}</Text>
-                        {o.best && <Pill text="Lowest" fg="#15803D" bg="#DCFCE7" />}
-                      </View>
-                    ))}
-                  </View>
-                  {m.saving > 0 && <Text style={[s.mfLabel, { color: '#15803D' }]}>Cheapest is {money(m.saving)} lower than the highest quote</Text>}
-                </View>
-              ))}
-            </View>
-          )}
-          <Text style={s.bestSplit}>Buying each material from its cheapest vendor (net, excl. freight): <Text style={{ color: '#16A34A' }}>{money(cmp.bestSplit)}</Text></Text>
-        </View>
 
         {!!err && <Text style={s.err}>{err}</Text>}
         <View style={{ alignItems: 'flex-end' }}>
@@ -525,8 +431,8 @@ function DetailModal({ id, canApprove, canEdit, onDismiss, onChanged, onEdit }) 
       const em = r.data.data.emails || [];
       const ok = em.filter((x) => x.sent).length;
       done(`Quotation approved. ${ok}/${em.length} vendor email(s) sent${ok < em.length ? ' - see Resend email' : ''}`, r.data.data);
-    } catch (e) { setAskApprove(false); toast(errMsg(e)); }
-    setBusy(false);
+    } catch (e) { setAskApprove(false); toast(errMsg(e)); onChanged(); }
+        setBusy(false);
   };
   const reject = async () => {
     if (!reason.trim()) { setReasonErr('Enter the reason for rejecting'); return; }
@@ -601,7 +507,7 @@ toast(list.length ? list.map((x) => `${x.vendor_name}: ${x.message}`).join(' | '
         )}
         {openHist === h.id && !!h.snapshot && h.snapshot.map((vd, i) => (
           <View key={i} style={[s.vBlock, { backgroundColor: '#fff' }]}>
-            <Text style={s.cmpName}>{vd.vendor_name} <Text style={s.mfLabel}>· {vd.delivery_days} days · {vd.grn_type === 'WITH_GRN' ? 'With GRN' : 'Without GRN'} · freight {money(vd.freight)}</Text></Text>
+            <Text style={s.cmpName}>{vd.vendor_name} <Text style={s.mfLabel}>· {vd.delivery_days} days · {vd.grn_type === 'WITH_GRN' ? 'With GRN' : 'Without GRN'} · delivery charge {money(vd.freight)}</Text></Text>
             {vd.items.map((it, j) => (
               <View key={j} style={s.tRow}>
                 <Text style={[s.td, { flex: 2, fontWeight: '800', color: '#222' }]}>{it.material_name}</Text>
@@ -618,8 +524,7 @@ toast(list.length ? list.map((x) => `${x.vendor_name}: ${x.message}`).join(' | '
   </View>
 )}
             {q.status === 'APPROVED' && !!q.decision_remark && <Text style={s.noteBox}>Manager's note: {q.decision_remark}</Text>}
-            {approving && <Text style={s.hint}>Choose a vendor for each material. The lowest price is pre-selected, and the total below includes each vendor's freight. Tap a vendor card at the top to buy everything from that vendor.</Text>}
-
+{approving && <Text style={s.hint}>Choose a vendor for each material. The lowest price is pre-selected, and the total below includes each vendor's delivery charge. Tap a vendor card at the top to buy everything from that vendor.</Text>}
             {d.comparison.vendors.length > 0 && (
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginBottom: 6 }}>
                 {d.comparison.vendors.map((c) => {
@@ -628,7 +533,7 @@ toast(list.length ? list.map((x) => `${x.vendor_name}: ${x.message}`).join(' | '
                     <View style={[s.cmpCard, c.recommended && { borderColor: '#16A34A' }, isWinner && { borderColor: '#16A34A', backgroundColor: '#F0FDF4', borderWidth: 2.5 }]}>
                       <Text style={s.cmpName}>{c.vendor_name}</Text>
                       <Text style={s.cmpNet}>{money(c.net_total)}</Text>
-                      <Text style={s.mfLabel}>Freight {money(c.freight)} · best price on {c.best_count} material(s)</Text>
+                      <Text style={s.mfLabel}>Delivery charge {money(c.freight)} · best price on {c.best_count} material(s)</Text>
                       {c.recommended && <Pill text="Recommended" fg="#15803D" bg="#DCFCE7" />}
                       {!c.complete && <Pill text={`Quoted ${c.items_quoted} product only`} fg="#92600A" bg="#FEF3C7" />}
                       {q.status === 'APPROVED' && isWinner && <Pill text="Awarded" fg="#fff" bg="#16A34A" />}
@@ -674,12 +579,12 @@ toast(list.length ? list.map((x) => `${x.vendor_name}: ${x.message}`).join(' | '
 
             <Text style={s.bestSplit}>
               {q.status === 'APPROVED' ? 'Awarded total' : 'Your selection'}: <Text style={{ color: '#16A34A' }}>{money(planTotal)}</Text>
-              {`  ·  ${planVendors.length} vendor(s), freight counted for each`}
-            </Text>
+              {`  ·  ${planVendors.length} vendor(s), delivery charge counted for each`}
+                          </Text>
 
             {d.vendors.map((vd) => (
               <View key={vd.id} style={s.vBlock}>
-                <Text style={s.cmpName}>{vd.vendor_name} <Text style={s.mfLabel}>· {vd.delivery_days} days · {vd.grn_type === 'WITH_GRN' ? 'With GRN' : 'Without GRN'} · freight {money(vd.freight)}</Text></Text>
+                <Text style={s.cmpName}>{vd.vendor_name} <Text style={s.mfLabel}>· {vd.delivery_days} days · {vd.grn_type === 'WITH_GRN' ? 'With GRN' : 'Without GRN'} · delivery charge {money(vd.freight)}</Text></Text>
                 {vd.items.map((it) => (
                   <View key={it.indent_item_id} style={s.tRow}>
                     <Text style={[s.td, { flex: 2, fontWeight: '800', color: '#222' }]}>{it.material_name}</Text>
@@ -697,8 +602,8 @@ toast(list.length ? list.map((x) => `${x.vendor_name}: ${x.message}`).join(' | '
       </ModalShell>
 
       <ConfirmDialog visible={askApprove} busy={busy} title="Approve this quotation?" confirmText="Yes, approve"
-        message={`${planVendors.map(nameOf).join(', ')} will receive the order. Total ${money(planTotal)} including freight. Each vendor is emailed only its own materials.`}
-        onConfirm={approve} onCancel={() => setAskApprove(false)} />
+        message={`${planVendors.map(nameOf).join(', ')} will receive the order. Total ${money(planTotal)} including delivery charge. Each vendor is emailed only its own materials.`}
+                onConfirm={approve} onCancel={() => setAskApprove(false)} />
       <ConfirmDialog visible={ask} busy={busy} title="Cancel this quotation?" confirmText="Yes, cancel" message="The saved prices stay in the history, but the quotation is marked cancelled."
         onConfirm={cancel} onCancel={() => setAsk(false)} />
       <ModalShell visible={rejectOpen} onDismiss={() => setRejectOpen(false)} busy={busy} icon="close-circle-outline" maxWidth={480} title="Reject quotation" subtitle={q ? q.quotation_no : ''}
@@ -820,41 +725,41 @@ const s = StyleSheet.create({
   stepHead: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 },
   stepNo: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#EDE9FE', alignItems: 'center', justifyContent: 'center', marginRight: 12 },
   vNo: { width: 28, height: 28, borderRadius: 14, backgroundColor: '#6D28D9', alignItems: 'center', justifyContent: 'center', marginRight: 12 },
-  stepNoText: { fontWeight: '900', color: '#6D28D9', fontSize: 14 },
-  stepTitle: { fontSize: 16, fontWeight: '800', color: COLORS.text },
-  stepSub: { fontSize: 12.5, fontWeight: '500', color: COLORS.grey },
+  stepNoText: { fontFamily: QF, fontWeight: '900', color: '#6D28D9', fontSize: 14 },
+  stepTitle: { fontFamily: QF, fontSize: 16, fontWeight: '800', color: COLORS.text },
+  stepSub: { fontFamily: QF, fontSize: 13, fontWeight: '500', color: COLORS.grey },
   vBlock: { borderWidth: 1, borderColor: COLORS.border, borderRadius: 14, padding: 12, marginTop: 10, backgroundColor: '#FDFBF8' },
   vHead: { flexDirection: 'row', alignItems: 'center' },
   vMeta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 6 },
   mf: { flex: 1, minWidth: 160, marginLeft: 10, marginBottom: 12 },
-  mfLabel: { fontSize: 11.5, fontWeight: '700', color: COLORS.grey, marginBottom: 4 },
-  input: { height: 40, borderWidth: 1, borderColor: COLORS.border, borderRadius: 10, paddingHorizontal: 10, fontSize: 13.5, color: COLORS.text, backgroundColor: '#fff', outlineStyle: 'none' },
+  mfLabel: { fontFamily: QF, fontSize: 12.5, fontWeight: '600', color: COLORS.grey, marginBottom: 4 },
+  input: { fontFamily: QF, height: 42, borderWidth: 1, borderColor: COLORS.border, borderRadius: 10, paddingHorizontal: 10, fontSize: 14.5, fontWeight: '500', color: COLORS.text, backgroundColor: '#fff', outlineStyle: 'none' },
   tHead: { flexDirection: 'row', alignItems: 'center', borderRadius: 12, paddingVertical: 13, paddingHorizontal: 10 },
-  th: { fontSize: 11.5, fontWeight: '800', color: '#fff', letterSpacing: 0.8, textTransform: 'uppercase', paddingHorizontal: 4 },
+  th: { fontFamily: QF, fontSize: 11.5, fontWeight: '800', color: '#fff', letterSpacing: 0.8, textTransform: 'uppercase', paddingHorizontal: 4 },
   tRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, paddingHorizontal: 10, borderBottomWidth: 1, borderBottomColor: '#F0ECF2' },
-  td: { fontSize: 13.5, fontWeight: '600', color: '#3A3A4A', paddingHorizontal: 4 },
-  muted: { textAlign: 'center', color: COLORS.grey, fontWeight: '600', padding: 18 },
-  warn: { color: '#92600A', backgroundColor: '#FEF3C7', borderRadius: 10, padding: 10, fontWeight: '700', fontSize: 12.5 },
-  err: { color: COLORS.danger, fontWeight: '800', fontSize: 13, marginBottom: 10 },
+  td: { fontFamily: QF, fontSize: 14.5, fontWeight: '600', color: '#1B1613', paddingHorizontal: 4 },
+  muted: { fontFamily: QF, textAlign: 'center', color: COLORS.grey, fontWeight: '600', padding: 18 },
+  warn: { fontFamily: QF, color: '#92600A', backgroundColor: '#FEF3C7', borderRadius: 10, padding: 10, fontWeight: '700', fontSize: 12.5 },
+  err: { fontFamily: QF, color: COLORS.danger, fontWeight: '800', fontSize: 13, marginBottom: 10 },
   pill: { alignSelf: 'flex-start', paddingVertical: 3, paddingHorizontal: 10, borderRadius: 999, marginTop: 6 },
-  pillText: { fontSize: 11.5, fontWeight: '800' },
+  pillText: { fontFamily: QF, fontSize: 11.5, fontWeight: '800' },
   flag: { flexDirection: 'row', alignItems: 'center', marginRight: 18, marginBottom: 10 },
-  flagText: { marginLeft: 6, fontSize: 13, fontWeight: '600', color: COLORS.text },
+  flagText: { fontFamily: QF, marginLeft: 6, fontSize: 13, fontWeight: '600', color: COLORS.text },
   cmpCard: { minWidth: 220, borderWidth: 1.5, borderColor: COLORS.border, borderRadius: 14, padding: 12, marginRight: 10, marginBottom: 10, backgroundColor: '#fff' },
-  cmpName: { fontSize: 14.5, fontWeight: '800', color: COLORS.text },
-  cmpNet: { fontSize: 22, fontWeight: '800', color: '#6D28D9', marginVertical: 2 },
-  bestSplit: { fontSize: 13.5, fontWeight: '700', color: COLORS.text, marginTop: 4 },
+  cmpName: { fontFamily: QF, fontSize: 14.5, fontWeight: '800', color: COLORS.text },
+  cmpNet: { fontFamily: QF, fontSize: 22, fontWeight: '800', color: '#6D28D9', marginVertical: 2 },
+  bestSplit: { fontFamily: QF, fontSize: 13.5, fontWeight: '700', color: COLORS.text, marginTop: 4 },
   editBanner: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FEE2E2', borderRadius: 14, borderWidth: 1, borderColor: '#FCA5A5', padding: 12, marginBottom: 12 },
-  editTitle: { fontSize: 14, fontWeight: '800', color: '#B91C1C' },
-  editSub: { fontSize: 12.5, fontWeight: '600', color: '#7F1D1D', marginTop: 2 },
-  reasonBox: { backgroundColor: '#FEE2E2', color: '#B91C1C', borderRadius: 10, padding: 10, fontWeight: '700', fontSize: 13, marginBottom: 8 },
-  noteBox: { backgroundColor: '#F0FDF4', color: '#15803D', borderRadius: 10, padding: 10, fontWeight: '700', fontSize: 13, marginBottom: 8 },
-  hint: { fontSize: 12.5, fontWeight: '700', color: '#6D28D9', marginBottom: 8 },
-  removeLink: { fontSize: 11.5, fontWeight: '800', color: '#DC2626', marginTop: 2 },
+  editTitle: { fontFamily: QF, fontSize: 14, fontWeight: '800', color: '#B91C1C' },
+  editSub: { fontFamily: QF, fontSize: 12.5, fontWeight: '600', color: '#7F1D1D', marginTop: 2 },
+  reasonBox: { fontFamily: QF, backgroundColor: '#FEE2E2', color: '#B91C1C', borderRadius: 10, padding: 10, fontWeight: '700', fontSize: 13, marginBottom: 8 },
+  noteBox: { fontFamily: QF, backgroundColor: '#F0FDF4', color: '#15803D', borderRadius: 10, padding: 10, fontWeight: '700', fontSize: 13, marginBottom: 8 },
+  hint: { fontFamily: QF, fontSize: 12.5, fontWeight: '700', color: '#6D28D9', marginBottom: 8 },
+  removeLink: { fontFamily: QF, fontSize: 11.5, fontWeight: '800', color: '#DC2626', marginTop: 2 },
   fBtn: { borderRadius: 10, marginLeft: 8, marginBottom: 4 },
     rowBtn: { borderRadius: 10 },
     cellSel: { height: 40, borderWidth: 1, borderColor: COLORS.border, borderRadius: 10, paddingLeft: 10, paddingRight: 4, backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center' },
-cellSelText: { flex: 1, fontSize: 13.5, color: COLORS.text },
+cellSelText: { fontFamily: QF, flex: 1, fontSize: 13.5, color: COLORS.text },
 cellOpt: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 13 },
-cellOptText: { fontSize: 15, color: COLORS.text, fontWeight: '600' },
+cellOptText: { fontFamily: QF, fontSize: 15, color: COLORS.text, fontWeight: '600' },
 });

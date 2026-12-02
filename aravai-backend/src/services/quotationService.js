@@ -192,8 +192,8 @@ async function prepare(conn, indentId, vendors) {
     const days = Math.floor(Number(vb.delivery_days));
     if (!(days >= 1 && days <= 365)) throw new AppError('Enter the delivery days of every vendor (1 to 365)');
     const freight = num(vb.freight);
-    if (!(freight >= 0)) throw new AppError('Freight cannot be negative');
-    const grn = vb.grn_type === 'WITHOUT_GRN' ? 'WITHOUT_GRN' : 'WITH_GRN';
+    if (!(freight >= 0)) throw new AppError('Delivery charge cannot be negative');
+        const grn = vb.grn_type === 'WITHOUT_GRN' ? 'WITHOUT_GRN' : 'WITH_GRN';
     const lines = [];
     const used = new Set();
     (Array.isArray(vb.items) ? vb.items : []).forEach((x) => {
@@ -339,7 +339,9 @@ const [[q]] = await conn.query('SELECT id, status, revision FROM quotations WHER
   await tell({ type: 'QUOTATION_APPROVED', severity: 'success', title: 'Quotation approved',
     message: `${q.quotation_no} approved by ${user.full_name}. Vendor(s): ${names}. You can raise the purchase order(s) now.`,
     screen: 'POList', roles: ['Purchase Department', 'Super Admin'], dedupeKey: `QUOTATION_APPROVED:${q.id}` });
-      const emails = await require('./quotationEmailService').sendWinnerEmails(id);
+  let emails = [];
+  try { emails = await require('./quotationEmailService').sendWinnerEmails(id); }
+  catch (e) { console.error('Quotation vendor email:', e.stack || e.message); }
   return { ...result, emails };
 }
 
