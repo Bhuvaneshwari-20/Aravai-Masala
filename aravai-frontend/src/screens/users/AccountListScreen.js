@@ -7,6 +7,7 @@ import { useAuth } from '../../AuthContext';
 import { useUi } from '../../ui';
 import AccountFormModal from '../../components/AccountFormModal';
 import ConfirmDialog from '../../components/ConfirmDialog';
+import RoleFormModal from '../../components/RoleFormModal';
 import ApprovalsTab from '../../components/ApprovalsTab';
 import LoadingView from '../../components/LoadingView';
 import { GROUPS } from '../../menu';
@@ -175,23 +176,80 @@ function UserCard({ item, canDelete, onEdit, onToggle, onDelete }) {
   );
 }
 
-function RolesTab() {
+/* ---------- Roles tab: add / edit / delete a role and its default access ---------- */
+function RolesTab({ toast }) {
   const [roles, setRoles] = useState(null);
-  useEffect(() => {
-    api.get('/accounts/roles/permissions')
-      .then((r) => setRoles(r.data.data))
-      .catch(() => setRoles([]));
-  }, []);
+  const [error, setError] = useState('');
+  const [form, setForm] = useState({ open: false, role: null });
+  const [del, setDel] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(() => api.get('/accounts/roles/manage')
+    .then((r) => { setRoles(r.data.data); setError(''); })
+    .catch((e) => { setError(errMsg(e)); setRoles((p) => p || []); }), []);
+  useEffect(() => { load(); }, [load]);
+
+  const doDelete = async () => {
+    setBusy(true);
+    try { await api.delete(`/accounts/roles/${del.id}`); toast(`Role "${del.role_name}" deleted`); setDel(null); load(); }
+    catch (e) { toast(errMsg(e)); setDel(null); }
+    setBusy(false);
+  };
+  const tryDelete = (r) => {
+    if (r.user_count > 0) { toast(`${r.user_count} user${r.user_count === 1 ? ' has' : 's have'} this role. Move ${r.user_count === 1 ? 'that user' : 'them'} to another role first`); return; }
+    setDel(r);
+  };
+
   if (!roles) return <LoadingView />;
   return (
-    <View style={{ paddingVertical: 8 }}>
-      {roles.map((r) => (
-        <View key={r.id} style={s.roleCard}>
-          <Text style={s.name}>{r.role_name}</Text>
-          <Text style={s.sub}>{r.description || 'No description'}</Text>
-          <Text style={s.roleMeta}>{r.full_access ? 'Full access' : `${r.permissions.filter((p) => p.can_view).length} screens`}</Text>
-        </View>
-      ))}
+    <View style={{ paddingVertical: 4 }}>
+      <View style={s.rolesHead}>
+        <Text style={[s.h1Sub, { flex: 1, marginTop: 0, minWidth: 220 }]}>{roles.length} roles · the access set here is what a user gets while he follows his role.</Text>
+        <Pressable onPress={() => setForm({ open: true, role: null })} accessibilityRole="button" style={({ hovered }) => [s.addBtn, { marginLeft: 0 }, hovered && { opacity: 0.9 }]}>
+          <MCI name="plus" size={18} color="#fff" />
+          <Text style={s.addTxt}>Add Role</Text>
+        </Pressable>
+      </View>
+      {!!error && <Text style={s.errTxt}>{error}</Text>}
+
+      {roles.map((r) => {
+        const screens = r.permissions.filter((p) => p.can_view).length;
+        const canDelete = !r.system;
+        return (
+          <View key={r.id} style={s.roleCard}>
+            <View style={s.roleMain}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>
+                <Text style={s.name}>{r.role_name}</Text>
+                {r.locked && <View style={[s.tag, s.tagLock]}><MCI name="lock-outline" size={11} color={COLORS.grey} /><Text style={[s.tagTxt, { color: COLORS.grey, marginLeft: 3 }]}>Fixed by system</Text></View>}
+                {!r.locked && r.system && <View style={[s.tag, s.tagLock]}><Text style={[s.tagTxt, { color: COLORS.grey }]}>System role</Text></View>}
+              </View>
+              <Text style={s.sub}>{r.description || 'No description'}</Text>
+              <View style={[s.wrapRow, { marginTop: 8 }]}>
+                <Chip text={r.locked ? (r.role_name === 'Admin' ? 'Full admin access' : 'Rights set in the system') : `${screens} screen${screens === 1 ? '' : 's'}`} />
+                <Chip text={`${r.user_count} user${r.user_count === 1 ? '' : 's'}`} />
+              </View>
+            </View>
+            <View style={s.roleActs}>
+              {!r.locked && (
+                <Pressable onPress={() => setForm({ open: true, role: r })} accessibilityRole="button" style={({ hovered }) => [s.editBtn, hovered && { backgroundColor: '#FBEAEA' }]}>
+                  <MCI name="shield-edit-outline" size={16} color={COLORS.primary} />
+                  <Text style={s.editTxt}>Edit</Text>
+                </Pressable>
+              )}
+              {canDelete && (
+                <Pressable onPress={() => tryDelete(r)} accessibilityLabel={`Delete role ${r.role_name}`} style={[s.iconBtn, r.user_count > 0 && { opacity: 0.4 }]}>
+                  <MCI name="trash-can-outline" size={20} color={COLORS.danger} />
+                </Pressable>
+              )}
+            </View>
+          </View>
+        );
+      })}
+
+      <RoleFormModal visible={form.open} role={form.role} onDismiss={() => setForm({ open: false, role: null })}
+        onSaved={(edited) => { setForm({ open: false, role: null }); load(); toast(edited ? 'Role updated' : 'Role added'); }} />
+      <ConfirmDialog visible={!!del} busy={busy} onCancel={() => setDel(null)} onConfirm={doDelete} title="Delete role?" confirmText="Delete"
+        message={del ? `The role "${del.role_name}" and its default access will be removed. This cannot be undone.` : ''} />
     </View>
   );
 }
@@ -357,7 +415,7 @@ export default function AccountListScreen() {
           </>
         )}
 
-        {tab === 'roles' && isSuper && <RolesTab />}
+        {tab === 'roles' && isSuper && <RolesTab toast={toast} />}
         {tab === 'approvals' && isSuper && <ApprovalsTab />}
       </View>
 
@@ -464,6 +522,9 @@ const s = StyleSheet.create({
   emptyTxt: { fontSize: 14, color: COLORS.grey, fontWeight: '600', textAlign: 'center' },
   errTxt: { color: COLORS.danger, fontWeight: '700', padding: 12 },
 
-  roleCard: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: COLORS.border, padding: 16, marginBottom: 10 },
-  roleMeta: { marginTop: 8, fontSize: 12, fontWeight: '800', color: COLORS.primary },
+  rolesHead: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', marginBottom: 14 },
+  roleCard: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: COLORS.border, padding: 16, marginBottom: 10 },
+  roleMain: { flex: 1, minWidth: 200 },
+  roleActs: { flexDirection: 'row', alignItems: 'center', marginLeft: 12 },
+  tagLock: { backgroundColor: COLORS.greyBg, flexDirection: 'row', alignItems: 'center', marginLeft: 8 },
 });

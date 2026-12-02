@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Applies patches.txt (step 2: Grinding pairs) and copies the new files. ALL-OR-NOTHING: every "find" text must occur exactly once in its file,
-// otherwise nothing is written. Originals are saved next to the file as <name>.bak-step2.
+// Applies patches.txt (role management) and copies the new files. ALL-OR-NOTHING: every "find" text must occur exactly once in its file,
+// otherwise nothing is written. Originals are saved next to the file as <name>.bak-roles.
 //
 //   node apply.js <backend-folder> <frontend-folder> [--dry]       (--dry = check only, write nothing)
 //   node apply.js <backend-folder> <frontend-folder> --new-only    (copy the new files only)
@@ -12,7 +12,7 @@ if (!backendRoot || !frontendRoot) { console.error('Usage: node apply.js <backen
 const dry = flags.includes('--dry');
 const newOnly = flags.includes('--new-only');
 const root = (r) => (r === 'backend' ? backendRoot : frontendRoot);
-const BAK = '.bak-step2';
+const BAK = '.bak-roles';
 
 function parse(text) {
   const edits = []; let cur = null; let mode = null;
@@ -39,7 +39,7 @@ function copyNew(dir, target) {
   });
 }
 
-if (!newOnly) {
+if (!newOnly && fs.existsSync(path.join(__dirname, 'patches.txt'))) {
   const edits = parse(fs.readFileSync(path.join(__dirname, 'patches.txt'), 'utf8'));
   const files = new Map(); const errors = [];
   edits.forEach((e, n) => {
